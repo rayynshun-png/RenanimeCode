@@ -91,7 +91,9 @@ export function parseCatalogItems(html, baseUrl) {
     seen.add(url);
     const slug = new URL(url).pathname.replace(/^\/+|\/+$/g, "");
     const cat = block.match(/rel="category(?:\s+tag)?"[^>]*>([\s\S]*?)<\/a>/i);
-    items.push({ title: title || slug.split("/").pop(), url, slug, poster: extractPosterFromBlock(block, baseUrl), category: cat ? stripTags(cat[1]) : "" });
+    const tags = [...block.matchAll(/<a\b[^>]*rel="[^"]*(?:category|tag)[^"]*"[^>]*>([\s\S]*?)<\/a>/gi)].map(m => stripTags(m[1])).filter((t, i, a) => t && a.indexOf(t) === i);
+    const vw = stripTags(block).match(/([\d][\d.,]*)\s*views?/i);
+    items.push({ title: title || slug.split("/").pop(), url, slug, poster: extractPosterFromBlock(block, baseUrl), category: cat ? stripTags(cat[1]) : "", tags, views: vw ? vw[1] : "" });
   };
 
   const articleRegex = /<article\b[^>]*>([\s\S]*?)<\/article>/gi;
