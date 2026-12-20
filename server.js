@@ -4,9 +4,7 @@ import { fileURLToPath } from "node:url";
 import { Readable } from "node:stream";
 import * as al from "./scrape/scrape-animelovers.js";
 import { proxyCount, netFetch } from "./scrape/net.js";
-import * as pd from "./scrape/pinedrama.js";
-import * as kc from "./scrape/komikcast.js";
-import * as vt from "./scrape/voratoon.js";
+import * as tk from "./scrape/tokusatsu.js";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -430,61 +428,122 @@ const resolveMovies = async (movies) => {
 const hasPoster = x => typeof x?.poster === "string" && x.poster.trim() !== "";
 
 
-// ---------- Drama China (PineDrama) ----------
-const normDrama = c => ({
-  id: String(c.id), slug: `drama-${c.id}`, title: c.title || "Drama", poster: c.cover || "", banner: c.cover || "",
-  type: "Drama China", label: "Drama", status: c.limitedFree ? "Gratis terbatas" : "", rating: "", year: "",
-  synopsis: (c.tags || []).join(" · "), genres: c.tags || [], mediaType: "drama",
-  episodeCount: c.episodeCount || 0, views: c.views || 0, provider: "pinedrama"
+// ---------- Tokusatsu (Kamen Rider, Super Sentai, Ultraman, dst) ----------
+const tokuLabel = () => "Tokusatsu";
+const normToku = x => ({
+  id: x.slug, slug: `toku-${tk.urlToSlug(x.url)}`, title: x.title, poster: x.poster, banner: x.poster,
+  type: x.category || "Tokusatsu", label: tokuLabel(`${x.title} ${x.category}`), status: "", rating: "", year: "",
+  synopsis: "", genres: [], provider: "tokusatsu"
 });
-// Halaman katalog memakai cursor; simpan cursor tiap halaman agar paging bisa lompat.
-const dramaCursors = new Map([[1, ""]]);
-const dramaPage = (page) => cached(`drama:page:${page}`, 5 * 60e3, async () => {
-  let p = page;
-  while (p > 1 && !dramaCursors.has(p)) p--;
-  for (; p <= page; p++) {
-    const res = await pd.browse({ cursor: dramaCursors.get(p) || undefined, count: 24 });
-    if (res.cursor) dramaCursors.set(p + 1, res.cursor);
-    if (p === page) return res.collections.map(normDrama);
-    if (!res.hasMore || !res.cursor) return [];
-  }
-  return [];
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error("timeout")), ms))]);
+// Hanya Movie & Spesial: judul yang berupa episode ("... Episode 45") dibuang.
+const groupToku = list => list.filter(x => !tk.seriesKey(x.title));
+// Cover dari katalog sering salah/error; hasil pencarian situs punya cover yang benar, jadi ambil cover dari pencarian (judul yang sama).
+const searchPoster = x => cached(`toku:sp:${x.slug}`, 24 * 3600e3, async () => {
+  const items = await withTimeout(tk.search(x.title, 1), 9000);
+  const key = normTitleKey(x.title);
+  const hit = items.find(i => tk.urlToSlug(i.url) === x.slug.slice(5)) || items.find(i => normTitleKey(i.title) === key);
+  return hit?.poster || "";
 });
-const dramaSearch = q => cached(`drama:search:${normTitleKey(q)}`, 10 * 60e3, async () =>
-  (await pd.search(q, { limit: 30, maxPages: 8, count: 24, includeSuggestions: false })).results.map(normDrama));
-
-// Beranda: gabung beberapa halaman katalog agar tidak cuma ~20 judul.
-const dramaMany = async (pages = 5) => {
+const fixGenericPosters = async list => {
+  await poolRun(list.slice(0, 30), 5, async x => {
+    try { const p = await searchPoster(x); if (p) { x.poster = p; x.banner = p; } } catch {}
+  });
+  return list;
+};
+const tokuList = (section, page) => cached(`toku:${section}:${page}`, 5 * 60e3, async () => fixGenericPosters(groupToku((await tk.catalog(section || undefined, page)).items.map(normToku))));
+const tokuSearch = (q, page = 1) => cached(`toku:search:${normTitleKey(q)}:${page}`, 5 * 60e3, async () => groupToku((await tk.search(q, page)).map(normToku)));
+// Gabungan semua bagian (Kamen Rider, Ultraman, Super Sentai, dst) jadi satu daftar Tokusatsu.
+const tokuSections = () => cached("toku:secs", 30 * 60e3, async () => {
+  // Hanya bagian Movie & Spesial dari menu situs (bukan Kamen Rider/Sentai/Ultraman berisi episode).
+  let all = [];
+  try { all = await tk.sections(); } catch {}
+  const mv = all.filter(x => /movie|film|special|spesial|\bsp\b/i.test(`${x.name} ${x.slug}`)).map(x => x.slug);
+  if (mv.length) return [...new Set(mv)].slice(0, 6);
+  const set = new Set([tk.DEFAULT_SECTION, ...(process.env.TOKU_SECTIONS || "").split(",").map(x => x.trim()).filter(Boolean)]);
+  all.forEach(x => set.add(x.slug));
+  return [...set].slice(0, 10);
+});
+const tokuAllPage = async page => {
+  const secs = await tokuSections();
+  const res = await Promise.allSettled(secs.map(s => tokuList(s, page)));
+  const lists = res.filter(r => r.status === "fulfilled").map(r => r.value);
+  if (!lists.length) throw res[0]?.reason || new Error("Tokusatsu kosong");
   const out = [], seen = new Set();
-  for (let p = 1; p <= pages; p++) {
-    let list = [];
-    try { list = await dramaPage(p); } catch (e) { if (p === 1) throw e; break; }
-    if (!list.length) break;
-    for (const x of list) if (!seen.has(x.id)) { seen.add(x.id); out.push(x); }
-  }
+  for (let i = 0; lists.some(l => i < l.length); i++) // selang-seling antar bagian agar Rider/Ultra/Sentai bercampur
+    for (const l of lists) if (l[i] && !seen.has(l[i].slug)) { seen.add(l[i].slug); out.push(l[i]); }
   return out;
 };
-app.get("/api/drama-detail", wrap(req => cached(`drama:detail:${req.query.id}`, 5 * 60e3, async () => {
-  const d = await pd.details(String(req.query.id || ""));
-  const episodes = d.episodes.map((e, i) => ({
-    id: e.id, number: e.number ?? i + 1,
-    locked: !!(e.paid && !e.purchased && !e.limitedFree && !e.intro)
-  })).filter(e => e.id).sort((a, b) => Number(a.number) - Number(b.number));
-  return { collection: d.collection ? normDrama(d.collection) : null, episodes };
-})));
-app.get("/api/drama-stream", wrap(req => cached(`drama:stream:${req.query.id}`, 4 * 60e3, async () => {
-  const v = await pd.stream(String(req.query.id || ""));
-  if (!v) throw new Error("Episode tidak ditemukan");
-  const h264 = v.formats.filter(f => f.codec === "h264");
-  const pool = h264.length ? h264 : v.formats;
-  const streams = pool.map(f => ({ name: f.height ? `${Math.min(f.width || f.height, f.height)}p` : (f.quality || "Auto"), url: f.urls[0], reso: Math.min(f.width || f.height || 0, f.height || 0), bandwidth: f.bitrate || 0 }))
-    .sort((a, b) => b.reso - a.reso);
+const tokuMany = async (pages = 4) => {
+  const res = await Promise.allSettled(Array.from({ length: pages }, (_, i) => tokuAllPage(i + 1)));
+  if (!res.some(r => r.status === "fulfilled")) throw res[0].reason;
   const seen = new Set();
-  const uniq = streams.filter(x => !seen.has(x.name) && seen.add(x.name));
-  if (!uniq.length && v.playUrl) uniq.push({ name: "Auto", url: v.playUrl, reso: 0 });
-  if (!uniq.length) throw new Error("Episode ini belum bisa diputar (kemungkinan terkunci)");
-  return { title: v.title, streams: uniq };
-})));
+  return res.flatMap(r => r.status === "fulfilled" ? r.value : []).filter(x => !seen.has(x.slug) && seen.add(x.slug));
+};
+// Embed -> URL video langsung (m3u8/mp4) supaya tokusatsu diputar di pemutar bawaan seperti anime/film.
+// Mendukung URL di HTML/JS biasa, JS ber-packer (p,a,c,k,e,d), dan satu tingkat iframe bersarang.
+const unpackJs = src => {
+  const out = [];
+  for (const m of src.matchAll(/\}\('((?:[^'\\]|\\.)*)',\s*(\d+),\s*(\d+),\s*'((?:[^'\\]|\\.)*)'\.split\('\|'\)/g)) {
+    const a = +m[2], k = m[4].split("|");
+    const dec = w => { let n = 0; for (const ch of w) { const v = /\d/.test(ch) ? +ch : /[a-z]/.test(ch) ? ch.charCodeAt(0) - 87 : ch.charCodeAt(0) - 29; if (v >= a) return -1; n = n * a + v; } return n; };
+    out.push(m[1].replace(/\\(.)/g, "$1").replace(/\b\w+\b/g, w => { const i = dec(w); return i >= 0 && k[i] ? k[i] : w; }));
+  }
+  return out.join("\n");
+};
+const VIDEO_RE = /https?:(?:\\?\/){2}(?:[^\s"'<>()\\]|\\\/)+?\.(?:m3u8|mp4)(?:\?(?:[^\s"'<>()\\]|\\\/|\\u0026)*)?/gi;
+async function resolveEmbed(url, depth = 0) {
+  let target; try { target = parseTarget(url); } catch { return []; }
+  const up = await fetchUpstream(target, upstreamHeaders(target, `${tk.BASE_URL}/`), 9000);
+  if (!up) return [];
+  const type = up.headers.get("content-type") || "";
+  if (/^video\/|mpegurl/i.test(type)) { up.body?.cancel?.().catch(() => {}); return [{ url: target.href, ref: `${tk.BASE_URL}/` }]; }
+  const html = (await up.text().catch(() => "")).slice(0, 600000);
+  const hay = html + "\n" + unpackJs(html);
+  const found = [...new Set([...hay.matchAll(VIDEO_RE)].map(m => m[0].replace(/\\\//g, "/").replace(/\\u0026/g, "&")))]
+    .filter(u => !/(preview|thumb|sprite|trailer|ads?[._/-])/i.test(u));
+  found.sort((a, b) => (/\.m3u8/i.test(b) ? 1 : 0) - (/\.m3u8/i.test(a) ? 1 : 0));
+  if (found.length) return found.slice(0, 3).map(u => ({ url: u, ref: target.href }));
+  if (depth < 1) {
+    for (const m of html.matchAll(/<iframe\b[^>]*?\bsrc=["']([^"']+)["']/gi)) {
+      try { const inner = new URL(m[1], target).href; if (inner !== target.href) { const r = await resolveEmbed(inner, depth + 1); if (r.length) return r; } } catch {}
+    }
+  }
+  return [];
+}
+const poolRun = async (list, n, fn) => { let i = 0; await Promise.all(Array.from({ length: Math.min(n, list.length) }, async () => { while (i < list.length) { const x = list[i++]; try { await fn(x); } catch {} } })); };
+const loadTokuDetail = async slug => {
+  let d;
+  for (let n = 0; n < 3; n++) { // coba ulang (lewat proxy lain) bila halaman gagal / tanpa episode
+    try { d = slug.startsWith("g_") ? await tk.groupDetail(slug.slice(2)) : await tk.detail(slug); } catch (e) { if (n === 2) throw e; continue; }
+    if (d.episodes.some(e => e.streams.length) || n === 2) break;
+  }
+  await poolRun(d.episodes, 4, async ep => {
+    const direct = [], embeds = [];
+    await Promise.all(ep.streams.slice(0, 3).map(async st => {
+      if (/\.(m3u8|mp4|webm)(\?|$)/i.test(st.url)) { direct.push({ ...st, ref: `${tk.BASE_URL}/` }); return; }
+      const r = await withTimeout(resolveEmbed(st.url), 14000).catch(() => []);
+      if (r.length) r.forEach(x => direct.push({ name: "", url: x.url, reso: 0, ref: x.ref, host: hostLabel(x.url) })); else embeds.push(st);
+    }));
+    const keep = ep.streams.slice(3);
+    // Video langsung di depan (diputar di pemutar bawaan); embed tetap ada sebagai cadangan (iframe).
+    ep.streams = maskStreams([...direct, ...embeds, ...ep.streams.slice(0, 3).filter(st => !embeds.includes(st) && !direct.some(d => d.url === st.url)), ...keep]);
+  });
+  try { const p = await searchPoster({ slug: `toku-${slug}`, title: d.series.title }); if (p) { d.series.poster = p; d.series.banner = p; } } catch {}
+  return d;
+};
+const tokuDetail = async slug => {
+  const hit = tokuDetailCache.get(slug);
+  if (hit && hit.exp > Date.now()) return hit.val;
+  const val = await loadTokuDetail(slug);
+  if (val.episodes.some(e => e.streams.length)) tokuDetailCache.set(slug, { val, exp: Date.now() + 10 * 60e3 }); // jangan simpan hasil kosong/gagal
+  return val;
+};
+const tokuDetailCache = new Map();
+
+app.get("/api/toku/sections", wrap(() => cached("toku:sections", 30 * 60e3, () => tk.sections())));
+// Debug: /api/toku/raw?p=kamen-rider-2  (atau URL penuh di host sumber) -> hasil parse + potongan HTML
+app.get("/api/toku/raw", wrap(req => tk.debug(String(req.query.p || ""))));
 
 // ---------- API ----------
 
@@ -527,10 +586,11 @@ app.get("/api/health", (_, res) => res.json({ status: true, name: "renanime", pr
 app.get("/api/genres", wrap(() => al.genres().map(g => ({ name: g.name, slug: g.slug.replace(/\/+$/, "") }))));
 
 app.get("/api/home", wrap(() => cached("home", 3 * 60e3, async () => {
-  const [primaryHome, nanoLatest, nanoPopular] = await Promise.allSettled([
+  const [primaryHome, nanoLatest, nanoPopular, tokuHome] = await Promise.allSettled([
     al.home(),
     nanime("/anime/latest", { page: 1, limit: 24 }),
-    nanime("/anime/popular/donghua", { page: 1, limit: 24 })
+    nanime("/anime/popular/donghua", { page: 1, limit: 24 }),
+    withTimeout(tokuMany(4), 30000)
   ]);
   const h = primaryHome.status === "fulfilled" ? primaryHome.value : {};
   const primary = {
@@ -554,7 +614,7 @@ app.get("/api/home", wrap(() => cached("home", 3 * 60e3, async () => {
   primary.banners = merge(primary.banners, primary.trending).slice(0, 12);
   primary.donghua = asLabel(popular, "Donghua");
   try { primary.movies = await resolveMovies(await idlixMovieList("popularity", 1)); } catch (e) { console.warn("Katalog Movie IDLIX:", e.message); }
-  try { primary.drama = await dramaMany(5); } catch (e) { console.warn("Drama China gagal:", e.message); primary.drama = []; }
+  if (tokuHome.status === "fulfilled") primary.toku = tokuHome.value; else { console.warn("Tokusatsu gagal:", tokuHome.reason?.message); primary.toku = []; }
   // Buang item tanpa gambar.
   for (const k of Object.keys(primary)) primary[k] = (primary[k] || []).filter(hasPoster);
   return primary;
@@ -582,17 +642,17 @@ app.get("/api/list", wrap(req => {
   const limit = 24, page = Math.max(1, parseInt(req.query.page) || 1), p = { page, limit };
   const key = `list:${kind}:${value}:${page}`;
   return cached(key, 2 * 60e3, async () => {
-    if (kind === "drama") return (await dramaPage(page)).filter(hasPoster);
-    if (kind === "drama-search") return (await dramaSearch(String(value))).filter(hasPoster);
+    if (kind === "toku") return (await (value && value !== "-" ? tokuList(String(value), page) : tokuAllPage(page))).filter(hasPoster);
     try {
       if (kind === "movie") return (await resolveMovies(await idlixMovieList("popularity", page))).filter(hasPoster);
       if (kind === "donghua") return asLabel(nanimeItems(await nanime("/anime/popular/donghua", { page, limit })).map(normNanimeSeries), "Donghua").filter(hasPoster);
       if (kind === "search") {
-        const [a, n] = await Promise.allSettled([al.search(value, p), nanime("/anime/live-search", { q: value })]);
+        const [a, n, t] = await Promise.allSettled([al.search(value, p), nanime("/anime/live-search", { q: value }), withTimeout(tokuSearch(String(value), page), 10000)]);
         const primary = a.status === "fulfilled" ? series(a.value) : [];
         const fallback = n.status === "fulfilled" ? nanimeItems(n.value).map(normNanimeSeries) : [];
+        const toku = t.status === "fulfilled" ? t.value : [];
         const seen = new Set();
-        return [...primary, ...fallback].filter(x => { const k = String(x.title || "").toLowerCase().replace(/[^a-z0-9]/g, ""); if (!k || seen.has(k)) return false; seen.add(k); return true; });
+        return [...primary, ...fallback, ...toku].filter(x => { const k = String(x.title || "").toLowerCase().replace(/[^a-z0-9]/g, ""); if (!k || seen.has(k)) return false; seen.add(k); return true; });
       }
       const fn = { trending: () => al.trending(p), ongoing: () => al.ongoing(p), recommendation: () => al.recommendations(p), genre: async () => { for (const g of [value, `${value}/`]) { const r = await al.byGenre(g, p); if (toArray(r).length) return r; } return []; } }[kind];
       if (!fn) throw new Error("Jenis daftar tidak dikenal");
@@ -696,8 +756,10 @@ app.get("/api/movie-stream", wrap(req => {
 app.get("/api/detail", wrap(req => {
   const key = String(req.query.slug || "").trim();
   if (!key) throw new Error("slug kosong");
+  if (key.startsWith("toku-")) return tokuDetail(key.slice(5)); // cache sendiri (hasil kosong tidak disimpan)
   return cached(`detail:${key}`, 3 * 60e3, async () => {
     if (key.startsWith("nanime-")) return nanimeDetail(key.slice(7));
+    if (key.startsWith("toku-")) return tokuDetail(key.slice(5));
     try {
       const d = await al.detail(key);
       const s = normSeries(d?.series ?? d?.data ?? d);
@@ -870,65 +932,6 @@ app.get("/api/video", async (req, res) => {
 });
 
 
-// ---------- Komik (Komikcast + Voratoon) ----------
-const KOMIK_SRC = {
-  komikcast: { name: "Komikcast", ref: "https://komikcast.click/" },
-  voratoon: { name: "Voratoon", ref: "https://v1.voratoon.com/" }
-};
-const komikSrc = v => { const k = String(v || "komikcast"); if (!KOMIK_SRC[k]) throw new Error("Sumber komik tidak dikenal"); return k; };
-const kNum = v => { const n = parseFloat(String(v).replace(/[^0-9.]/g, "")); return Number.isFinite(n) ? n : null; };
-const normKc = x => ({ label: "Komik", src: "komikcast", slug: x.slug, title: x.title || "Tanpa judul", poster: x.cover || "", type: x.type || "", status: x.status || "", rating: x.rating || "", synopsis: x.synopsis || "", latest: x.latest });
-const normVt = x => ({ label: String(x.format || "komik").replace(/^./, c => c.toUpperCase()), src: "voratoon", slug: x.slug, title: x.title || "Tanpa judul", poster: x.coverImage || "", type: x.format || "", status: x.status || "", rating: x.rating || "", synopsis: x.synopsis || "", latest: x.latestChapter?.index ?? "" });
-// Voratoon tidak punya endpoint cari: pindai beberapa halaman update lalu saring judulnya.
-const voratoonPool = () => cached("vt:pool", 10 * 60e3, async () => (await vt.getUpdates({ pages: [1, 2, 3, 4, 5] })).map(normVt));
-
-app.get("/api/komik/list", wrap(req => {
-  const src = komikSrc(req.query.src), q = String(req.query.q || "").trim(), page = Math.max(1, parseInt(req.query.page) || 1);
-  return cached(`komik:list:${src}:${q}:${page}`, 2 * 60e3, async () => {
-    if (src === "komikcast") return (q ? await kc.search(q, 24) : await kc.latest(page, 24)).map(normKc);
-    if (q) {
-      const k = normTitleKey(q);
-      return (await voratoonPool()).filter(x => normTitleKey(x.title).includes(k));
-    }
-    return (await vt.getUpdates({ page })).map(normVt);
-  });
-}));
-
-app.get("/api/komik/detail", wrap(req => {
-  const src = komikSrc(req.query.src), slug = String(req.query.slug || "").trim();
-  if (!slug) throw new Error("slug kosong");
-  return cached(`komik:detail:${src}:${slug}`, 3 * 60e3, async () => {
-    if (src === "komikcast") {
-      const d = await kc.detail(slug);
-      return {
-        src, slug: d.slug, title: d.title, poster: d.cover, author: d.author, genres: d.genres, status: d.status, type: d.type, rating: d.rating, synopsis: d.synopsis,
-        chapters: d.chapters.map(c => ({ id: c.slug, title: c.title, number: c.number }))
-      };
-    }
-    const d = await vt.getDetail(slug);
-    const chapters = d.allChapters.map(c => ({ id: String(c.index), title: c.title, number: c.index }))
-      .sort((a, b) => (kNum(a.number) ?? 0) - (kNum(b.number) ?? 0));
-    return {
-      src, slug: d.slug || slug, title: d.title, poster: d.coverImage, author: d.author, genres: d.genres ? String(d.genres).split(",").map(x => x.trim()).filter(Boolean) : [],
-      status: d.status, type: d.format, rating: d.rating, synopsis: d.synopsis, chapters
-    };
-  });
-}));
-
-app.get("/api/komik/chapter", wrap(req => {
-  const src = komikSrc(req.query.src), slug = String(req.query.slug || "").trim(), ch = String(req.query.ch || "").trim();
-  if (!slug || !ch) throw new Error("slug/chapter kosong");
-  return cached(`komik:chapter:${src}:${slug}:${ch}`, 10 * 60e3, async () => {
-    let pages;
-    if (src === "komikcast") pages = (await kc.chapterPages(slug, ch)).map(p => p.url);
-    else pages = (await vt.getChapter(slug, ch)).images.map(i => typeof i === "string" ? i : first(i?.url, i?.src, i?.imageUrl, "")).filter(Boolean);
-    if (!pages.length) throw new Error("Gambar chapter tidak ditemukan");
-    return { src, ref: KOMIK_SRC[src].ref, pages };
-  });
-}));
-
-// Debug: bentuk asli API komikcast, mis. /api/komik/raw?sort=latest&limit=1
-app.get("/api/komik/raw", wrap(req => { const { ...p } = req.query; return kc.raw(p); }));
 
 app.get("*", (_, res) => res.sendFile(path.join(root, "public", "index.html")));
 app.listen(PORT, () => console.log(`renanime berjalan di http://localhost:${PORT} · proxy aktif: ${proxyCount}`));

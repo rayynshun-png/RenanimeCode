@@ -1,0 +1,3 @@
+# Satu proxy per baris, salin jadi proxies.txt (sudah di .gitignore). Format:
+# host:port:user:pass   atau   http://user:pass@host:port   atau   host:port
+# Alternatif: env PROXY_LIST="host:port:user:pass,host:port:user:pass"

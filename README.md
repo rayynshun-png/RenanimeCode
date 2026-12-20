@@ -47,3 +47,17 @@ Buka `http://localhost:3000`.
 ## Ikon & PWA
 - `public/favicon.svg`, `public/favicon.ico`, `public/icons/` (16/32/48, apple-touch 180, 192, 512, maskable 512) dan `public/manifest.webmanifest`. Semua sudah ditautkan di `<head>` `index.html`, jadi ikon tampil di tab browser, bookmark, dan saat "Tambah ke layar utama".
 - Ganti desain ikon: edit `public/icons/icon.svg` (dan `icon-maskable.svg`), lalu render ulang PNG-nya.
+
+## Tokusatsu (Kamen Rider, Super Sentai, Ultraman, dst)
+- Cover tokusatsu diambil dari hasil pencarian situs (`searchPoster`), bukan katalog.
+- Tokusatsu hanya Movie & Spesial: bagian situs bernama movie/film/special dipakai (`tokuSections`), plus judul berformat episode disaring (`groupToku`). Env `TOKU_SECTIONS` jadi cadangan bila bagian movie tidak ditemukan. Drama China dan Komik sudah dihapus.
+- Sumber: tokusatsuindo.com (`scrape/tokusatsu.js`, parser katalog diadaptasi dari `scrape.mjs`). Ganti domain/bagian bawaan lewat env `TOKU_BASE` dan `TOKU_SECTION` (default `kamen-rider-2`).
+- Semua bagian (Kamen Rider, Ultraman, Super Sentai, dst) digabung jadi satu daftar "Tokusatsu", selang-seling; tambahan bagian lewat env `TOKU_SECTIONS` (pisah koma). Tampil di beranda (baris "Tokusatsu", ~4 halaman per bagian), halaman `#/list/toku/<bagian>/<hal>` (chip bagian diambil otomatis dari menu situs), dan ikut hasil pencarian. Detail & nonton memakai halaman anime yang sudah ada (`#/anime/toku-<slug>`, `#/watch/...`), jadi favorit, riwayat, dan pemutar ikut bekerja. Sumber `<iframe>` diputar sebagai embed; URL mp4/m3u8 diputar lewat pemutar bawaan.
+- API: `/api/list?kind=toku&value=<bagian>&page=`, `/api/toku/sections`, `/api/detail?slug=toku-<slug>`, `/api/toku/raw?p=<bagian|url>` (debug: hasil parse + potongan HTML).
+- Jaringan: langsung dulu, lalu proxy (`proxies.txt`), lalu bypass Cloudflare opsional bila ada `scrape/cloudflare.cjs` (ekspor `bypassCloudflare(url, { forceFresh })` -> `{ userAgent, cookieString }`, sama seperti di `scrape.mjs`).
+- Catatan: parser halaman detail/episode/stream bersifat umum (tautan episode, iframe, embed base64 di `<option>`). Bila episode atau stream kosong, buka `/api/toku/raw?p=<slug-halaman>` dan sesuaikan `detail()` / `extractStreams()` di `scrape/tokusatsu.js`.
+- Streaming tokusatsu: server membuka halaman embed tiap episode dan mencari URL m3u8/mp4 langsung (termasuk JS ber-packer dan iframe bersarang), lalu memutarnya di pemutar bawaan lewat `/api/video` (Referer diatur server). Embed asli tetap ada sebagai server cadangan (iframe). Bila situs/host video memblokir IP server, isi `proxies.txt` (lihat `proxies.txt.example`): halaman, gambar, dan video otomatis dicoba langsung dulu, lalu lewat proxy.
+
+## Pembaruan tampilan
+- Chip bagian Tokusatsu (Kamen Rider, Super Sentai, Ultraman, dst) dan label per-franchise di kartu dihapus; semua kartu berlabel "Tokusatsu".
+- Beranda: spotlight & "Sedang tren" (populer) di paling atas, lalu baris "terbaru" (Ongoing, Tokusatsu, Donghua, Drama China, Movie). Baris Rekomendasi, Karakter Populer, dan Komik dihapus dari beranda.
