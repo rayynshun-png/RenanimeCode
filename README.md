@@ -49,8 +49,9 @@ Buka `http://localhost:3000`.
 - Ganti desain ikon: edit `public/icons/icon.svg` (dan `icon-maskable.svg`), lalu render ulang PNG-nya.
 
 ## Tokusatsu (Kamen Rider, Super Sentai, Ultraman, dst)
+- Film IDLIX dengan cover error atau gagal diputar langsung dihapus di sisi klien (`rena_bad` di localStorage, tanpa menunggu loading). Tokusatsu tanpa link streaming atau cover error disaring di server (`keepPlayableToku`, `keepGoodCovers`); episode tanpa stream disembunyikan.
 - Cover tokusatsu diambil dari hasil pencarian situs (`searchPoster`), bukan katalog.
-- Tokusatsu hanya Movie & Spesial: bagian situs bernama movie/film/special dipakai (`tokuSections`), plus judul berformat episode disaring (`groupToku`). Env `TOKU_SECTIONS` jadi cadangan bila bagian movie tidak ditemukan. Drama China dan Komik sudah dihapus.
+- Tokusatsu hanya Movie & Special (bagian situs bernama movie/film/special, `tokuSections`). Episode satu spesial digabung jadi satu kartu (`groupToku`). Kartu bergaya "Movie & Special": poster, tombol Watch, judul, tag, views (`tcard` di app.js).
 - Sumber: tokusatsuindo.com (`scrape/tokusatsu.js`, parser katalog diadaptasi dari `scrape.mjs`). Ganti domain/bagian bawaan lewat env `TOKU_BASE` dan `TOKU_SECTION` (default `kamen-rider-2`).
 - Semua bagian (Kamen Rider, Ultraman, Super Sentai, dst) digabung jadi satu daftar "Tokusatsu", selang-seling; tambahan bagian lewat env `TOKU_SECTIONS` (pisah koma). Tampil di beranda (baris "Tokusatsu", ~4 halaman per bagian), halaman `#/list/toku/<bagian>/<hal>` (chip bagian diambil otomatis dari menu situs), dan ikut hasil pencarian. Detail & nonton memakai halaman anime yang sudah ada (`#/anime/toku-<slug>`, `#/watch/...`), jadi favorit, riwayat, dan pemutar ikut bekerja. Sumber `<iframe>` diputar sebagai embed; URL mp4/m3u8 diputar lewat pemutar bawaan.
 - API: `/api/list?kind=toku&value=<bagian>&page=`, `/api/toku/sections`, `/api/detail?slug=toku-<slug>`, `/api/toku/raw?p=<bagian|url>` (debug: hasil parse + potongan HTML).
@@ -61,3 +62,5 @@ Buka `http://localhost:3000`.
 ## Pembaruan tampilan
 - Chip bagian Tokusatsu (Kamen Rider, Super Sentai, Ultraman, dst) dan label per-franchise di kartu dihapus; semua kartu berlabel "Tokusatsu".
 - Beranda: spotlight & "Sedang tren" (populer) di paling atas, lalu baris "terbaru" (Ongoing, Tokusatsu, Donghua, Drama China, Movie). Baris Rekomendasi, Karakter Populer, dan Komik dihapus dari beranda.
+- UI detail anime & beranda meniru gaya aplikasi: halaman detail (`.dv`), daftar tren (`trendList`/`lcard`), kartu rail berlatar.
+- Beranda: Top 10 populer (bernomor), baris Anime Movie (Your Name, Tenki no Ko, dst via `MOVIE_SEEDS` di server.js), Movie & Special memakai kartu biasa. Detail anime: layout sendiri (hero banner, poster kecil, tab Episode/Ringkasan, petak nomor episode).

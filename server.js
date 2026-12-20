@@ -1,5 +1,7 @@
 import express from "express";
 import path from "node:path";
+import fs from "node:fs";
+import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { Readable } from "node:stream";
 import * as al from "./scrape/scrape-animelovers.js";
@@ -10,6 +12,7 @@ const root = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 const PORT = process.env.PORT || 3000;
 app.use(express.static(path.join(root, "public")));
+app.use(express.json({ limit: "80kb" }));
 
 // ---------- util ----------
 const cache = new Map();
@@ -42,6 +45,7 @@ const normGenres = g => {
 // Label sudut kiri atas kartu: Anime / Donghua / Movie / Film / Drama / Manhwa / Manga
 const labelFor = (type, base = "Anime") => /donghua/i.test(type) ? "Donghua" : /movie|film/i.test(type) ? "Movie" : base;
 const asLabel = (list, label) => list.map(x => ({ ...x, label }));
+const latestEpOf = x => String(first(x?.latest_episode, x?.latestEpisode, x?.last_episode, x?.lastEpisode, x?.current_episode, x?.currentEpisode, x?.new_episode, x?.episode_terbaru, x?.latest_eps, x?.episode, x?.eps, x?.episode_number, x?.total_episode, x?.total_episodes, x?.episodes_count, "") ?? "");
 const normSeries = (s = {}) => ({
   label: labelFor(first(s.type, s.tipe, "")),
   id: first(s.id, s._id, s.series_id),
@@ -56,7 +60,8 @@ const normSeries = (s = {}) => ({
   synopsis: first(s.synopsis, s.sinopsis, s.description, s.deskripsi, ""),
   genres: normGenres(first(s.genres, s.genre)),
   studio: first(typeof s.studio === "object" ? s.studio?.name : s.studio, ""),
-  airingDay: first(s.airingDay, s.airing_day, s.broadcast_day, s.release_day, s.day, s.hari, s.schedule?.day, s.jadwal?.hari, "")
+  airingDay: first(s.airingDay, s.airing_day, s.broadcast_day, s.release_day, s.day, s.hari, s.schedule?.day, s.jadwal?.hari, ""),
+  latestEp: latestEpOf(s)
 });
 const hostLabel = u => { try { return new URL(u).hostname.replace(/^(www|storage|api|cdn|dl)\./, "").split(".")[0]; } catch { return "server"; } };
 const resNum = r => parseInt(String(r)) || 0;
@@ -76,10 +81,16 @@ const toStreams = v => {
   }
   return maskStreams(out.sort((x, y) => y.reso - x.reso));
 };
+const epExtra = e => ({
+  thumb: String(first(e?.thumbnail, e?.thumb, e?.image, e?.img, e?.poster, e?.cover, e?.screenshot, e?.snapshot, "") || ""),
+  date: String(first(e?.date, e?.release_date, e?.released_at, e?.published_at, e?.created_at, e?.tanggal, e?.upload_date, e?.uploaded_at, e?.updated_at, "") || ""),
+  views: first(e?.views, e?.view, e?.view_count, e?.total_views, e?.viewers, "") || ""
+});
 const normEpisode = (e = {}) => ({
   episode: String(first(e.episode, e.indexEps, e.number, e.eps, "")),
   title: first(e.judul, e.title, e.name, ""),
-  streams: toStreams(e.stream)
+  streams: toStreams(e.stream),
+  ...epExtra(e)
 });
 const byNumber = (a, b) => (parseFloat(a.episode) || 0) - (parseFloat(b.episode) || 0);
 const series = x => toArray(x).map(normSeries);
@@ -179,6 +190,7 @@ const normNanime = (input = {}) => {
     label: labelFor(first(x.type, x.format, x.category, "")),
     type: first(x.type, x.format, x.category, "Anime"), status: first(x.status, ""), rating: first(x.rating, x.score, ""),
     airingDay: first(x.airing_day, x.airingDay, x.day, x.schedule_day, x.broadcast_day, x.hari, ""),
+    latestEp: latestEpOf(x),
     provider: "nanime"
   };
 };
@@ -193,7 +205,7 @@ const normNanimeEpisodes = raw => nanimeItems(raw).map((e, i) => {
   const scan = v => { if (typeof v === "string") add(v); else if (Array.isArray(v)) v.forEach(scan); else if (v && typeof v === "object") { const u = first(v.url, v.link, v.src, v.file, v.data, v.embed); if (typeof u === "string") add(u, first(v.quality, v.resolution, v.reso, v.name)); else if (u && typeof u === "object") scan(u); if (!u) Object.values(v).forEach(scan); } };
   scan(streamRaw);
   streams.splice(0, streams.length, ...maskStreams(streams));
-  return { episode: String(first(e.episode, e.number, e.episode_number, e.eps, e.nama_episode, e.title, i + 1)), title: first(e.title, e.name, e.judul, e.nama_episode, ""), streams, providerEpisodeId: eid };
+  return { episode: String(first(e.episode, e.number, e.episode_number, e.eps, e.nama_episode, e.title, i + 1)), title: first(e.title, e.name, e.judul, e.nama_episode, ""), streams, providerEpisodeId: eid, ...epExtra(e) };
 });
 const nanimeDetail = async id => {
   const [detail, epsRaw] = await Promise.all([nanime(`/anime/${encodeURIComponent(id)}`), nanime(`/episode/anime/${encodeURIComponent(id)}`)]);
@@ -422,27 +434,58 @@ const resolveMovies = async (movies) => {
   const out = [];
   for (let i = 0; i < movies.length; i += 6) out.push(...await Promise.all(movies.slice(i, i + 6).map(resolveMovieViaSearch)));
   const seen = new Set();
-  return out.filter(x => { const k = x.slug || x.id; if (seen.has(k)) return false; seen.add(k); return true; });
+  const uniq = out.filter(x => { const k = x.slug || x.id; if (seen.has(k)) return false; seen.add(k); return true; });
+  return uniq; // cover error dibuang langsung di sisi klien (tanpa menunggu)
 };
 
 const hasPoster = x => typeof x?.poster === "string" && x.poster.trim() !== "";
 
+
+// Anime movie populer (Your Name, Tenki no Ko, dst): dicari lewat sumber anime, ambil hasil yang judulnya cocok.
+const MOVIE_SEEDS = [
+  ["Kimi no Na wa", "kiminonawa", "yourname"], ["Tenki no Ko", "tenkinoko", "weatheringwithyou"], ["Suzume no Tojimari", "suzume"],
+  ["Koe no Katachi", "koenokatachi", "asilentvoice"], ["Sen to Chihiro no Kamikakushi", "chihiro", "spiritedaway"],
+  ["Jujutsu Kaisen 0", "jujutsukaisen0"], ["Hotaru no Haka", "hotarunohaka", "graveofthefireflies"],
+  ["Byousoku 5 Centimeter", "5centimeter"], ["Kimetsu no Yaiba Mugen Ressha", "mugenressha", "infinitytrain"],
+  ["Violet Evergarden Movie", "violetevergarden"], ["Howl no Ugoku Shiro", "howl", "movingcastle"], ["Mononoke Hime", "mononoke", "princessmononoke"]
+];
+const animeMovieList = () => cached("animemovies", 30 * 60e3, async () => {
+  const res = await Promise.allSettled(MOVIE_SEEDS.map(([q]) => withTimeout(al.search(q, { page: 1, limit: 8 }), 12000)));
+  const out = [];
+  res.forEach((r, i) => {
+    if (r.status !== "fulfilled") return;
+    const keys = MOVIE_SEEDS[i].slice(1);
+    const hit = series(r.value).find(x => { const k = String(x.title || "").toLowerCase().replace(/[^a-z0-9]/g, ""); return keys.some(w => k.includes(w)); });
+    if (hit) out.push({ ...hit, label: "Movie" });
+  });
+  return out;
+});
 
 // ---------- Tokusatsu (Kamen Rider, Super Sentai, Ultraman, dst) ----------
 const tokuLabel = () => "Tokusatsu";
 const normToku = x => ({
   id: x.slug, slug: `toku-${tk.urlToSlug(x.url)}`, title: x.title, poster: x.poster, banner: x.poster,
   type: x.category || "Tokusatsu", label: tokuLabel(`${x.title} ${x.category}`), status: "", rating: "", year: "",
-  synopsis: "", genres: [], provider: "tokusatsu"
+  synopsis: "", genres: x.tags || [], views: x.views || "", rawTitle: x.title, srcUrl: x.url, provider: "tokusatsu"
 });
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error("timeout")), ms))]);
-// Hanya Movie & Spesial: judul yang berupa episode ("... Episode 45") dibuang.
-const groupToku = list => list.filter(x => !tk.seriesKey(x.title));
+// Episode-episode satu seri/spesial (mis. "Agent Minami episode 1", "episode 2") digabung jadi satu kartu.
+const groupToku = list => {
+  const out = [], seen = new Map();
+  for (const x of list) {
+    const sk = tk.seriesKey(x.title);
+    if (!sk) { out.push(x); continue; }
+    if (seen.has(sk.key)) { seen.get(sk.key).episodes++; continue; }
+    const g = { ...x, id: `g_${sk.key}`, slug: `toku-g_${sk.key}`, title: sk.name, episodes: 1 };
+    seen.set(sk.key, g); out.push(g);
+  }
+  return out;
+};
 // Cover dari katalog sering salah/error; hasil pencarian situs punya cover yang benar, jadi ambil cover dari pencarian (judul yang sama).
 const searchPoster = x => cached(`toku:sp:${x.slug}`, 24 * 3600e3, async () => {
-  const items = await withTimeout(tk.search(x.title, 1), 9000);
-  const key = normTitleKey(x.title);
-  const hit = items.find(i => tk.urlToSlug(i.url) === x.slug.slice(5)) || items.find(i => normTitleKey(i.title) === key);
+  const items = await withTimeout(tk.search(x.rawTitle || x.title, 1), 9000);
+  const key = normTitleKey(x.rawTitle || x.title);
+  const hit = items.find(i => tk.urlToSlug(i.url) === (x.srcUrl ? tk.urlToSlug(x.srcUrl) : x.slug.slice(5))) || items.find(i => normTitleKey(i.title) === key);
   return hit?.poster || "";
 });
 const fixGenericPosters = async list => {
@@ -451,8 +494,33 @@ const fixGenericPosters = async list => {
   });
   return list;
 };
-const tokuList = (section, page) => cached(`toku:${section}:${page}`, 5 * 60e3, async () => fixGenericPosters(groupToku((await tk.catalog(section || undefined, page)).items.map(normToku))));
-const tokuSearch = (q, page = 1) => cached(`toku:search:${normTitleKey(q)}:${page}`, 5 * 60e3, async () => groupToku((await tk.search(q, page)).map(normToku)));
+// Buang item yang tidak layak tampil: cover tidak bisa dimuat, atau (tokusatsu) tidak ada link streaming.
+const imageOk = (url) => !url ? Promise.resolve(false) : cached(`imgok:${url}`, 12 * 3600e3, async () => {
+  let u; try { u = new URL(url); } catch { return false; }
+  const ref = /idlix/i.test(u.hostname) ? `${IDLIX_ORIGIN}/` : /nanimeid\.xyz$/i.test(u.hostname) ? "https://nanimeid.xyz/" : u.origin + "/";
+  const r = await fetchUpstream(u, { "User-Agent": IMG_UA, Accept: "image/avif,image/webp,image/apng,image/*,*/*;q=0.8", Referer: ref }, 9000);
+  if (!r) return false;
+  const ok = /^image\//i.test(r.headers.get("content-type") || "") || /octet-stream/i.test(r.headers.get("content-type") || "");
+  r.body?.cancel?.().catch(() => {});
+  return ok;
+});
+const keepGoodCovers = async list => {
+  const keep = new Array(list.length).fill(false);
+  await poolRun(list.map((x, i) => i), 6, async i => { keep[i] = await imageOk(list[i].poster).catch(() => false); });
+  return list.filter((_, i) => keep[i]);
+};
+const tokuPlayable = x => cached(`toku:ok:${x.slug}`, 6 * 3600e3, async () => {
+  const url = x.srcUrl || tk.slugToUrl(x.slug.slice(5));
+  const { text } = await withTimeout(tk.getHtml(url), 12000);
+  return tk.streamsFor(text, url).length > 0;
+});
+const keepPlayableToku = async list => {
+  const keep = new Array(list.length).fill(false);
+  await poolRun(list.map((x, i) => i), 5, async i => { keep[i] = await tokuPlayable(list[i]).catch(() => false); });
+  return list.filter((_, i) => keep[i]);
+};
+const tokuList = (section, page) => cached(`toku:${section}:${page}`, 5 * 60e3, async () => keepGoodCovers(await keepPlayableToku(await fixGenericPosters(groupToku((await tk.catalog(section || undefined, page)).items.map(normToku))))));
+const tokuSearch = (q, page = 1) => cached(`toku:search:${normTitleKey(q)}:${page}`, 5 * 60e3, async () => keepGoodCovers(await keepPlayableToku(await fixGenericPosters(groupToku((await tk.search(q, page)).map(normToku))))));
 // Gabungan semua bagian (Kamen Rider, Ultraman, Super Sentai, dst) jadi satu daftar Tokusatsu.
 const tokuSections = () => cached("toku:secs", 30 * 60e3, async () => {
   // Hanya bagian Movie & Spesial dari menu situs (bukan Kamen Rider/Sentai/Ultraman berisi episode).
@@ -529,6 +597,7 @@ const loadTokuDetail = async slug => {
     // Video langsung di depan (diputar di pemutar bawaan); embed tetap ada sebagai cadangan (iframe).
     ep.streams = maskStreams([...direct, ...embeds, ...ep.streams.slice(0, 3).filter(st => !embeds.includes(st) && !direct.some(d => d.url === st.url)), ...keep]);
   });
+  d.episodes = d.episodes.filter(e => e.streams.length); // episode tanpa link streaming disembunyikan
   try { const p = await searchPoster({ slug: `toku-${slug}`, title: d.series.title }); if (p) { d.series.poster = p; d.series.banner = p; } } catch {}
   return d;
 };
@@ -613,6 +682,7 @@ app.get("/api/home", wrap(() => cached("home", 3 * 60e3, async () => {
   primary.recommendations = merge(primary.recommendations, primary.recommendations.length ? [] : popular, latest);
   primary.banners = merge(primary.banners, primary.trending).slice(0, 12);
   primary.donghua = asLabel(popular, "Donghua");
+  try { primary.animeMovies = merge(await animeMovieList(), asLabel(primary.movies, "Movie")); } catch (e) { console.warn("Anime movie gagal:", e.message); primary.animeMovies = asLabel(primary.movies, "Movie"); }
   try { primary.movies = await resolveMovies(await idlixMovieList("popularity", 1)); } catch (e) { console.warn("Katalog Movie IDLIX:", e.message); }
   if (tokuHome.status === "fulfilled") primary.toku = tokuHome.value; else { console.warn("Tokusatsu gagal:", tokuHome.reason?.message); primary.toku = []; }
   // Buang item tanpa gambar.
@@ -644,6 +714,7 @@ app.get("/api/list", wrap(req => {
   return cached(key, 2 * 60e3, async () => {
     if (kind === "toku") return (await (value && value !== "-" ? tokuList(String(value), page) : tokuAllPage(page))).filter(hasPoster);
     try {
+      if (kind === "animemovie") return page === 1 ? (await animeMovieList()).filter(hasPoster) : [];
       if (kind === "movie") return (await resolveMovies(await idlixMovieList("popularity", page))).filter(hasPoster);
       if (kind === "donghua") return asLabel(nanimeItems(await nanime("/anime/popular/donghua", { page, limit })).map(normNanimeSeries), "Donghua").filter(hasPoster);
       if (kind === "search") {
@@ -933,5 +1004,116 @@ app.get("/api/video", async (req, res) => {
 
 
 
+// =====================================================================
+//  PROFIL & KOMENTAR (disimpan di data/store.json)
+// =====================================================================
+const DATA_DIR = path.join(root, "data");
+const STORE_FILE = path.join(DATA_DIR, "store.json");
+let db = { users: {}, comments: [] };
+try { db = { users: {}, comments: [], ...JSON.parse(fs.readFileSync(STORE_FILE, "utf8")) }; } catch {}
+let saveT = null;
+const saveDb = () => {
+  clearTimeout(saveT);
+  saveT = setTimeout(() => {
+    try { fs.mkdirSync(DATA_DIR, { recursive: true }); const tmp = STORE_FILE + ".tmp"; fs.writeFileSync(tmp, JSON.stringify(db)); fs.renameSync(tmp, STORE_FILE); }
+    catch (e) { console.warn("Gagal menyimpan data:", e.message); }
+  }, 400);
+};
+const bad = (msg, code = 400) => { const e = new Error(msg); e.code = code; return e; };
+const send = fn => async (req, res) => {
+  try { res.json({ status: true, data: await fn(req) }); }
+  catch (e) { res.status(e.code || 500).json({ status: false, message: e.message || "Terjadi kesalahan" }); }
+};
+const ID_RE = /^[a-z0-9-]{8,64}$/;
+const clean = (v, max) => String(v ?? "").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "").trim().slice(0, max);
+const AV_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+const lastHit = new Map();
+const throttle = (k, ms) => {
+  const now = Date.now(), t = lastHit.get(k) || 0;
+  if (now - t < ms) throw bad("Terlalu cepat, tunggu sebentar ya", 429);
+  lastHit.set(k, now);
+  if (lastHit.size > 5000) lastHit.delete(lastHit.keys().next().value);
+};
+const pubUser = u => u ? { id: u.id, name: u.name, bio: u.bio || "", avatar: u.avatar || "", joined: u.joined } : { id: "", name: "Pengguna", bio: "", avatar: "", joined: 0 };
+
+app.post("/api/profile", send(req => {
+  const b = req.body || {}, id = String(b.id || "");
+  if (!ID_RE.test(id)) throw bad("ID profil tidak valid");
+  throttle(`prof:${id}`, 800);
+  const name = clean(b.name, 24).replace(/\s+/g, " ");
+  if (name.length < 2) throw bad("Nama minimal 2 karakter");
+  const bio = clean(b.bio, 160);
+  let avatar = String(b.avatar || "");
+  if (avatar && (avatar.length > 45000 || !AV_RE.test(avatar))) throw bad("Foto profil tidak valid atau terlalu besar");
+  const old = db.users[id];
+  db.users[id] = { id, name, bio, avatar, joined: old?.joined || Date.now(), updated: Date.now() };
+  saveDb();
+  return pubUser(db.users[id]);
+}));
+
+app.get("/api/profile", send(req => {
+  const id = String(req.query.id || "");
+  const u = db.users[id];
+  if (!u) throw bad("Profil tidak ditemukan", 404);
+  return { ...pubUser(u), comments: db.comments.filter(c => c.uid === id).length };
+}));
+
+const viewComment = (c, uid) => ({
+  id: c.id, parent: c.parent || "", text: c.text, at: c.at,
+  likes: c.likes.length, liked: !!uid && c.likes.includes(uid), mine: !!uid && c.uid === uid,
+  user: pubUser(db.users[c.uid])
+});
+app.get("/api/comments", send(req => {
+  const key = clean(req.query.key, 200), uid = String(req.query.uid || "");
+  if (!key) throw bad("Kunci komentar kosong");
+  const all = db.comments.filter(c => c.key === key);
+  const tops = all.filter(c => !c.parent), replies = all.filter(c => c.parent);
+  const sort = req.query.sort === "top" ? (a, b) => b.likes.length - a.likes.length || b.at - a.at : (a, b) => b.at - a.at;
+  const out = tops.sort(sort).slice(0, 100).map(c => ({ ...viewComment(c, uid), replies: replies.filter(r => r.parent === c.id).sort((a, b) => a.at - b.at).map(r => viewComment(r, uid)) }));
+  return { total: all.length, items: out };
+}));
+
+app.post("/api/comments", send(req => {
+  const b = req.body || {}, uid = String(b.uid || ""), key = clean(b.key, 200), text = clean(b.text, 500);
+  if (!db.users[uid]) throw bad("Atur profil dulu sebelum berkomentar", 403);
+  if (!key) throw bad("Kunci komentar kosong");
+  if (!text) throw bad("Komentar tidak boleh kosong");
+  throttle(`cm:${uid}`, 3000); throttle(`cmip:${req.ip}`, 800);
+  let parent = "";
+  if (b.parent) {
+    const p = db.comments.find(c => c.id === String(b.parent) && c.key === key);
+    if (!p) throw bad("Komentar yang dibalas tidak ditemukan", 404);
+    parent = p.parent || p.id; // balasan satu tingkat
+  }
+  const c = { id: crypto.randomUUID(), key, uid, text, parent, at: Date.now(), likes: [] };
+  db.comments.push(c);
+  if (db.comments.length > 20000) db.comments.splice(0, db.comments.length - 20000);
+  saveDb();
+  return viewComment(c, uid);
+}));
+
+app.post("/api/comments/like", send(req => {
+  const { uid, id } = req.body || {};
+  if (!db.users[String(uid)]) throw bad("Atur profil dulu", 403);
+  const c = db.comments.find(x => x.id === String(id));
+  if (!c) throw bad("Komentar tidak ditemukan", 404);
+  const i = c.likes.indexOf(uid);
+  if (i >= 0) c.likes.splice(i, 1); else c.likes.push(uid);
+  saveDb();
+  return { likes: c.likes.length, liked: i < 0 };
+}));
+
+app.post("/api/comments/delete", send(req => {
+  const { uid, id } = req.body || {};
+  const c = db.comments.find(x => x.id === String(id));
+  if (!c) throw bad("Komentar tidak ditemukan", 404);
+  if (c.uid !== uid) throw bad("Hanya bisa menghapus komentarmu sendiri", 403);
+  db.comments = db.comments.filter(x => x.id !== c.id && x.parent !== c.id);
+  saveDb();
+  return { ok: true };
+}));
+
+
 app.get("*", (_, res) => res.sendFile(path.join(root, "public", "index.html")));
+
 app.listen(PORT, () => console.log(`renanime berjalan di http://localhost:${PORT} · proxy aktif: ${proxyCount}`));
