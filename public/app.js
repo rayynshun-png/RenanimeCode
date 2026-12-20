@@ -190,32 +190,6 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) rend
 setInterval(renderStreak, 60000);
 renderStreak();
 
-// ---------- karakter populer (Jikan) ----------
-async function loadCharacters() {
-  const slot = $("#charSlot"); if (!slot) return;
-  const head = '<div class="sec-head"><div><h2>Karakter Populer</h2><p class="sub">Karakter anime paling disukai penggemar</p></div></div>';
-  slot.innerHTML = `<section class="sec chars">${head}<div class="char-rail">${'<span class="char"><span class="av skel"></span><span class="n">&nbsp;</span></span>'.repeat(7)}</div></section>`;
-  let list;
-  try { list = await api("/api/characters"); }
-  catch (e) {
-    if (!document.body.contains(slot)) return;
-    slot.innerHTML = `<section class="sec chars">${head}<div class="state" style="padding:14px 0">Karakter gagal dimuat: ${esc(e.message)}<br><br><button class="btn" id="charRetry">Coba lagi</button></div></section>`;
-    $("#charRetry").onclick = loadCharacters; return;
-  }
-  if (!list?.length || !document.body.contains(slot)) return;
-  // gambar: lewat proxy dulu, lalu URL asli, terakhir inisial nama
-  const fail = "if(this.dataset.o){const u=this.dataset.o;this.dataset.o='';this.src=u;return;}this.replaceWith(Object.assign(document.createElement('b'),{className:'ini',textContent:this.alt.trim().charAt(0).toUpperCase()}))";
-  slot.innerHTML = `<section class="sec chars">${head}<div class="char-rail">${list.map((c, i) => `<button type="button" class="char" data-i="${i}"><span class="av"><img loading="lazy" src="${esc(img(c.image))}" data-o="${esc(c.image)}" alt="${esc(c.name)}" onerror="${fail}"></span><span class="n">${esc(c.name)}</span></button>`).join("")}</div></section>`;
-  slot.querySelector(".char-rail").onclick = e => {
-    const b = e.target.closest(".char"); if (!b || b.dataset.i === undefined) return;
-    const c = list[+b.dataset.i]; if (!c) return;
-    const sh = document.createElement("div"); sh.className = "csheet";
-    sh.innerHTML = `<div class="box"><div class="big"><img src="${esc(img(c.image))}" onerror="if(this.src!==${JSON.stringify(c.image).replace(/"/g, "&quot;")})this.src=${JSON.stringify(c.image).replace(/"/g, "&quot;")}" alt="${esc(c.name)}"></div><h3>${esc(c.name)}</h3>${c.kanji ? `<div class="kj">${esc(c.kanji)}</div>` : ""}<div class="fav">${ic("heart-fill")}${Number(c.favorites).toLocaleString("id-ID")} favorit</div>${c.about ? `<p>${esc(c.about)}${c.about.length >= 420 ? "…" : ""}</p>` : ""}${c.url ? `<a class="btn" href="${esc(c.url)}" target="_blank" rel="noopener noreferrer">Buka profil karakter</a>` : ""}</div>`;
-    sh.onclick = ev => { if (ev.target === sh) sh.remove(); };
-    document.body.appendChild(sh);
-  };
-}
-
 // ---------- halaman ----------
 async function home() {
   loading();
@@ -231,29 +205,13 @@ async function home() {
     cont +
     row("Favoritmu", readFav().slice(0, 20), "#/favorit") +
     row("Sedang tren", d.trending, "#/list/trending/-/1") +
-    row("Ongoing", d.ongoing, "#/list/ongoing/-/1") +
-    `<div id="charSlot"></div>` +
-    row("Donghua", d.donghua, "#/list/donghua/-/1") +
-    `<div id="komikSlot"></div>` +
-    row("Drama China", d.drama, "#/list/drama/-/1") +
-    row("Movie", d.movies, "#/list/movie/-/1") +
-    row("Rekomendasi", d.recommendations, "#/list/recommendation/-/1") +
+    row("Ongoing terbaru", d.ongoing, "#/list/ongoing/-/1") +
+    row("Tokusatsu terbaru", d.toku, "#/list/toku/-/1") +
+    row("Donghua terbaru", d.donghua, "#/list/donghua/-/1") +
+    row("Movie terbaru", d.movies, "#/list/movie/-/1") +
     `</div>`;
   initSpotlight();
-  loadCharacters();
-  loadKomikRow();
 }
-async function loadKomikRow() {
-  const slot = $("#komikSlot"); if (!slot) return;
-  const hist = readKHist().slice(0, 12);
-  const cont = hist.length ? `<section class="sec"><div class="sec-head"><h2>Lanjut baca</h2><a href="#/komik">Komik${ic("chev-r")}</a></div><div class="rail">${hist.map(x => kcard({ ...x, latest: "" }, `#/baca/${x.src}/${enc(x.slug)}/${enc(x.ch)}`, `<small>Ch. ${esc(x.chLabel || x.ch)}</small>`)).join("")}</div></section>` : "";
-  try {
-    const src = kSrcPref(), list = await api(`/api/komik/list?src=${src}&page=1&q=`);
-    if (!list.length || !document.body.contains(slot)) return;
-    slot.innerHTML = cont + `<section class="sec"><div class="sec-head"><h2>Komik terbaru</h2><a href="#/komik/${src}/1">Lihat semua${ic("chev-r")}</a></div><div class="rail">${list.slice(0, 16).map(s => kcard(s)).join("")}</div></section>`;
-  } catch {}
-}
-
 async function movieView(id) {
   loading();
   const m = await api(`/api/movie-detail?id=${enc(id)}`);
@@ -320,188 +278,6 @@ async function movieView(id) {
   $("#moviePlay").onclick = startStream;
 }
 
-// ---------- pemutar drama gaya TikTok (scroll vertikal, 1 episode per layar) ----------
-let reelState = null;
-window.__reelClose = fromPop => closeReel(fromPop);
-function closeReel(fromPop) {
-  const r = reelState; if (!r) return;
-  reelState = null; r.markDead?.();
-  clearInterval(r.tick); r.io.disconnect();
-  document.removeEventListener("keydown", r.onKey);
-  for (const [i, rec] of r.vids) { r.savePos(i); try { rec.video.pause(); rec.video.removeAttribute("src"); rec.video.load(); } catch {} }
-  r.el.remove(); r.sheet?.remove();
-  document.body.classList.remove("noscroll");
-  r.onClose?.(r.cur);
-}
-addEventListener("popstate", () => { if (reelState) closeReel(true); });
-
-function openReel(o) {
-  closeReel(true);
-  destroyPlayer();
-  const { id, title, eps } = o;
-  const el = document.createElement("div"); el.className = "reel";
-  el.innerHTML = `<div class="reel-feed">${eps.map((e, i) => `<section class="reel-slide" data-i="${i}">
-      <div class="reel-media"></div>
-      <div class="reel-spin" hidden></div><div class="reel-pp" hidden>${ic("play")}</div>
-      <div class="reel-info"><h3>${esc(title)}</h3><p>Episode ${esc(e.number)} / ${eps.length}</p></div>
-      <div class="reel-bar"><i></i></div></section>`).join("")}</div>
-    <button type="button" class="reel-btn reel-back" aria-label="Tutup">${ic("arrow-l")}</button>
-    <div class="reel-rail">
-      <button type="button" class="reel-btn" id="reelMute" aria-label="Suara"></button>
-      <button type="button" class="reel-btn" id="reelList" aria-label="Daftar episode">${ic("film")}</button>
-    </div>`;
-  document.body.appendChild(el); document.body.classList.add("noscroll");
-  history.pushState({ reel: true }, "");
-  const feed = $(".reel-feed", el), slides = $$(".reel-slide", el);
-  const vids = new Map();
-  let muted = store.get("rena_reel_mute", false), cur = -1, dead = false;
-  const muteBtn = $("#reelMute", el);
-  const setMuteUI = () => { muteBtn.innerHTML = ic(muted ? "mute" : "vol"); };
-  setMuteUI();
-  const keyOf = i => `drama|${id}|${eps[i].number}`;
-  const savePos = i => {
-    const rec = vids.get(i); if (!rec) return;
-    const v = rec.video, t = v.currentTime, d = v.duration; if (!d || !isFinite(d)) return;
-    const p = readPos(), k = keyOf(i);
-    if (t < 15 || t > d - 10) delete p[k]; else p[k] = { t: Math.floor(t), d: Math.floor(d) };
-    store.set(POS, p);
-  };
-  const play = i => {
-    const rec = vids.get(i); if (!rec || cur !== i || rec.userPaused) return;
-    rec.video.muted = muted;
-    const pr = rec.video.play();
-    if (pr?.catch) pr.catch(() => { if (!muted) { muted = true; setMuteUI(); rec.video.muted = true; rec.video.play().catch(() => {}); } });
-  };
-  const gotoNext = i => {
-    for (let k = i + 1; k < eps.length; k++) if (!eps[k].locked) { slides[k].scrollIntoView({ behavior: "smooth" }); return; }
-  };
-  const ensure = async (i, preload) => {
-    const e = eps[i]; if (!e) return;
-    const slide = slides[i], media = $(".reel-media", slide);
-    if (e.locked) { media.innerHTML = '<div class="reel-msg">Episode ini terkunci.</div>'; return; }
-    if (vids.has(i)) { if (!preload) play(i); return; }
-    const video = document.createElement("video");
-    video.playsInline = true; video.setAttribute("playsinline", ""); video.preload = preload ? "metadata" : "auto"; video.muted = muted;
-    const rec = { video, userPaused: false };
-    vids.set(i, rec);
-    media.innerHTML = ""; media.appendChild(video);
-    const spin = $(".reel-spin", slide), pp = $(".reel-pp", slide), bar = $(".reel-bar i", slide);
-    spin.hidden = false;
-    video.addEventListener("loadedmetadata", () => {
-      if (video.videoWidth && video.videoHeight / video.videoWidth > 1.5) video.classList.add("fill");
-      const t = getPos(keyOf(i))?.t; if (t) video.currentTime = t;
-    });
-    video.addEventListener("canplay", () => { spin.hidden = true; if (cur === i) play(i); });
-    video.addEventListener("waiting", () => { if (cur === i) spin.hidden = false; });
-    video.addEventListener("playing", () => { spin.hidden = true; pp.hidden = true; });
-    video.addEventListener("pause", () => { if (cur === i) { pp.hidden = !rec.userPaused; savePos(i); } });
-    video.addEventListener("timeupdate", () => { if (video.duration) bar.style.width = `${video.currentTime / video.duration * 100}%`; });
-    video.addEventListener("ended", () => { delete rec.userPaused; const p = readPos(); delete p[keyOf(i)]; store.set(POS, p); gotoNext(i); });
-    video.addEventListener("error", () => { spin.hidden = true; media.innerHTML = `<div class="reel-msg">Video gagal diputar.<br><button class="btn" data-retry="${i}">Coba lagi</button></div>`; vids.delete(i); });
-    try {
-      const data = await api(`/api/drama-stream?id=${enc(e.id)}`);
-      if (dead || vids.get(i) !== rec) return;
-      const streams = data.streams || []; if (!streams.length) throw new Error("Stream tidak tersedia");
-      const st = streams[pickStart(streams)] || streams[0];
-      video.src = `/api/video?url=${enc(st.url)}`;
-    } catch (err) {
-      if (dead || vids.get(i) !== rec) return;
-      vids.delete(i); spin.hidden = true;
-      media.innerHTML = `<div class="reel-msg">Gagal memuat: ${esc(err.message)}<br><button class="btn" data-retry="${i}">Coba lagi</button></div>`;
-    }
-  };
-  const activate = i => {
-    if (i === cur) return;
-    if (cur >= 0) savePos(cur);
-    cur = i;
-    try { o.onWatch?.(i); } catch {}
-    for (const [k, rec] of vids) if (k !== i) rec.video.pause();
-    ensure(i, false); ensure(i + 1, true);
-    for (const [k, rec] of [...vids]) if (Math.abs(k - i) > 2) { savePos(k); try { rec.video.pause(); rec.video.removeAttribute("src"); rec.video.load(); } catch {} rec.video.remove(); vids.delete(k); }
-    if (reelState) reelState.cur = i;
-  };
-  const io = new IntersectionObserver(ents => { for (const en of ents) if (en.isIntersecting) activate(+en.target.dataset.i); }, { root: feed, threshold: 0.65 });
-  slides.forEach(sl => io.observe(sl));
-
-  feed.addEventListener("click", e => {
-    const r = e.target.closest("[data-retry]");
-    if (r) { ensure(+r.dataset.retry, false); return; }
-    const bar = e.target.closest(".reel-bar");
-    const rec = vids.get(cur); if (!rec) return;
-    if (bar) { const rc = bar.getBoundingClientRect(); if (rec.video.duration) rec.video.currentTime = (e.clientX - rc.left) / rc.width * rec.video.duration; return; }
-    if (!e.target.closest(".reel-slide")) return;
-    if (rec.video.paused) { rec.userPaused = false; play(cur); } else { rec.userPaused = true; rec.video.pause(); }
-  });
-  muteBtn.onclick = () => { muted = !muted; store.set("rena_reel_mute", muted); setMuteUI(); const rec = vids.get(cur); if (rec) rec.video.muted = muted; };
-  $(".reel-back", el).onclick = () => history.back();
-  $("#reelList", el).onclick = () => {
-    const sh = document.createElement("div"); sh.className = "csheet";
-    sh.innerHTML = `<div class="box"><h3 style="margin-bottom:14px">${esc(title)}</h3><div class="eps" style="justify-content:center">${eps.map((e, i) => `<a data-i="${i}" class="${e.locked ? "off" : i === cur ? "on" : ""}">${esc(e.number)}</a>`).join("")}</div></div>`;
-    sh.onclick = ev => {
-      const a = ev.target.closest("a[data-i]");
-      if (a) { const i = +a.dataset.i; if (eps[i].locked) return toast("Episode ini terkunci."); slides[i].scrollIntoView(); sh.remove(); }
-      else if (ev.target === sh) sh.remove();
-    };
-    el.appendChild(sh); reelState.sheet = sh;
-  };
-  const onKey = e => {
-    if (e.key === "Escape") history.back();
-    else if (e.key === "ArrowDown" || e.key === "j") { e.preventDefault(); slides[Math.min(eps.length - 1, cur + 1)]?.scrollIntoView({ behavior: "smooth" }); }
-    else if (e.key === "ArrowUp" || e.key === "k") { e.preventDefault(); slides[Math.max(0, cur - 1)]?.scrollIntoView({ behavior: "smooth" }); }
-    else if (e.key === " ") { e.preventDefault(); const rec = vids.get(cur); if (rec) { if (rec.video.paused) { rec.userPaused = false; play(cur); } else { rec.userPaused = true; rec.video.pause(); } } }
-    else if (e.key === "m") muteBtn.click();
-  };
-  document.addEventListener("keydown", onKey);
-  const tick = setInterval(() => { const rec = vids.get(cur); if (rec && !rec.video.paused && rec.video.readyState > 2) streakTick(); }, 1000);
-  reelState = { el, io, vids, tick, onKey, savePos, cur: -1, onClose: o.onClose, sheet: null };
-  reelState.markDead = () => { dead = true; };
-  slides[o.start]?.scrollIntoView();
-  activate(o.start);
-}
-
-async function dramaView(id) {
-  loading();
-  const d = await api(`/api/drama-detail?id=${enc(id)}`);
-  const m = { ...(seriesIndex.get(`drama-${id}`) || {}), ...(d.collection || {}) };
-  const title = m.title || "Drama China", eps = d.episodes || [];
-  const playable = eps.filter(e => !e.locked);
-  document.title = `${title} — renanime`;
-  const bg = img(m.banner || m.poster);
-  const chips = (m.genres || []).map(g => `<span>${esc(g)}</span>`).join("");
-  const metaItems = [
-    { label: "Tipe", val: "Drama China" },
-    { label: "Episode", val: String(m.episodeCount || eps.length) },
-    m.views && { label: "Ditonton", val: Number(m.views).toLocaleString("id-ID") },
-    m.status && { label: "Status", val: m.status }
-  ].filter(Boolean);
-  view.innerHTML = `
-  <div class="detail-hero">
-    <div class="detail-bg" style="background-image:url('${esc(bg)}')"></div>
-    <div class="wrap detail-inner">
-      <div class="detail-poster">${posterImg({ ...m, title })}</div>
-      <div class="detail-info">
-        <h1>${esc(title)}</h1>
-        ${chips ? `<div class="chips">${chips}</div>` : ""}
-        <div class="meta-grid">${metaItems.map(x => `<div class="meta-item"><label>${esc(x.label)}</label><span>${esc(x.val)}</span></div>`).join("")}</div>
-        <div class="detail-actions">
-          ${playable.length ? `<button type="button" class="btn lg" id="dramaPlay">${ic("play")}Mulai nonton</button>` : '<span class="state" style="padding:0">Belum ada episode yang bisa ditonton.</span>'}
-        </div>
-      </div>
-    </div>
-  </div>
-  <div class="wrap ep-block">
-    <h2 class="t">Episode (${eps.length})</h2>
-    <div class="eps" id="dramaEps">${eps.map((e, i) => `<a data-i="${i}" class="${e.locked ? "off" : ""}" title="${e.locked ? "Episode terkunci" : ""}">${esc(e.number)}</a>`).join("")}</div>
-  </div>`;
-  const start = i => {
-    if (eps[i]?.locked) return toast("Episode ini terkunci.");
-    openReel({ id, title, eps, start: i, onWatch: k => saveHist({ slug: `drama-${id}`, title, poster: m.poster, type: "Drama China", label: "Drama", href: `#/drama/${enc(id)}`, sub: `Episode ${eps[k]?.number ?? k + 1}`, at: Date.now() }), onClose: c => { $$("#dramaEps a").forEach((a, k) => a.classList.toggle("on", k === c)); } });
-  };
-  $("#dramaEps").onclick = ev => { const a = ev.target.closest("a[data-i]"); if (a) start(+a.dataset.i); };
-  const pb = $("#dramaPlay"); if (pb) pb.onclick = () => start(eps.findIndex(e => !e.locked));
-}
-
-const WEEKDAYS = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"];
 const dayKey = value => {
   const v = String(value || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   return WEEKDAYS.find(d => v.includes(d.toLowerCase())) || WEEKDAYS.find(d => v.startsWith(d.slice(0, 3).toLowerCase())) || "";
@@ -522,17 +298,22 @@ async function scheduleView(selected = WEEKDAYS[(new Date().getDay() + 6) % 7]) 
 
 
 
-const KIND_TITLE = { trending: "Sedang tren", ongoing: "Ongoing", movie: "Movie", donghua: "Donghua", drama: "Drama China", recommendation: "Rekomendasi" };
+const KIND_TITLE = { trending: "Sedang tren", ongoing: "Ongoing", movie: "Movie", donghua: "Donghua", toku: "Tokusatsu", recommendation: "Rekomendasi" };
 async function listView(kind, value, pg, titleOverride) {
   loading();
   const v = value === "-" ? "" : value;
-  const items = await api(`/api/list?kind=${enc(kind)}&value=${enc(v)}&page=${pg}`);
+  const isToku = kind === "toku";
+  const [items, secs] = await Promise.all([
+    api(`/api/list?kind=${enc(kind)}&value=${enc(v)}&page=${pg}`),
+    []
+  ]);
+  const tokuSecs = ""; // chip bagian (Kamen Rider, Ultraman, dst) dihapus: hanya "Tokusatsu"
   const base = kind === "search" ? `#/search/${enc(v)}` : `#/list/${kind}/${enc(value)}`;
   const title = titleOverride || (kind === "genre" ? `Genre: ${esc(v)}` : KIND_TITLE[kind] || kind);
   const kinds = KIND_TITLE[kind] ? `<div class="kinds">${Object.entries(KIND_TITLE).map(([k, t]) => `<a class="genre-chip ${k === kind ? "on" : ""}" href="#/list/${k}/-/1">${t}</a>`).join("")}</div>` : "";
-  view.innerHTML = page(`<h2 class="t" style="margin-bottom:14px">${title}</h2>` + kinds +
+  view.innerHTML = page(`<h2 class="t" style="margin-bottom:14px">${title}</h2>` + kinds + tokuSecs +
     (items.length ? `<div class="grid">${items.map(s => card(s)).join("")}</div>` : '<div class="state">Tidak ada hasil.</div>') +
-    `<div class="pager"><a class="btn ghost" aria-disabled="${pg <= 1}" href="${base}/${pg - 1}" aria-label="Sebelumnya">${ic("chev-l")}</a><b>${pg}</b><a class="btn ghost" aria-disabled="${items.length < 24}" href="${base}/${pg + 1}" aria-label="Berikutnya">${ic("chev-r")}</a></div>`);
+    `<div class="pager"><a class="btn ghost" aria-disabled="${pg <= 1}" href="${base}/${pg - 1}" aria-label="Sebelumnya">${ic("chev-l")}</a><b>${pg}</b><a class="btn ghost" aria-disabled="${items.length < (isToku ? 1 : 24)}" href="${base}/${pg + 1}" aria-label="Berikutnya">${ic("chev-r")}</a></div>`);
 }
 
 async function animeView(slug) {
@@ -895,8 +676,16 @@ function createPlayer(box, o) {
 
   // ----- memuat sumber -----
   function teardownHls() { if (hls) { try { hls.destroy(); } catch {} hls = null; } }
-  function fail() { spin(false); errEl.hidden = false; vp.classList.remove("idle"); }
-  async function load(i, at = 0, play = true) {
+  const failedSrc = new Set();
+  // Sumber gagal diputar -> otomatis coba server berikutnya (termasuk embed/iframe) sebelum menampilkan error.
+  function fail() {
+    failedSrc.add(idx);
+    const nxt = S.findIndex((_, k) => !failedSrc.has(k));
+    if (nxt >= 0 && !dead) { toast("Server gagal, mencoba server lain…"); return load(nxt, 0, true, true); }
+    spin(false); errEl.hidden = false; vp.classList.remove("idle");
+  }
+  async function load(i, at = 0, play = true, auto = false) {
+    if (!auto) failedSrc.clear();
     idx = i; o.onIndex?.(i);
     const st = S[i], my = ++tok;
     errEl.hidden = true; endEl.hidden = true; spin(true);
@@ -1024,9 +813,6 @@ const ago = ts => {
   return new Date(ts).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
 };
 const item = (cardHtml, btn) => `<div class="item">${cardHtml}${btn}</div>`;
-const kSection = (title, inner) => `<h2 class="t" style="margin:30px 0 14px">${title}</h2>${inner}`;
-const kHistHtml = () => { const h = readKHist(); return h.length ? kSection(`Komik <button type="button" class="btn ghost" data-kclear="1" style="margin-left:10px;padding:6px 12px;font-size:12px">${ic("trash")}Hapus</button>`, `<div class="grid">${h.map(x => item(kcard({ ...x, latest: "" }, `#/baca/${x.src}/${enc(x.slug)}/${enc(x.ch)}`, `<small>Ch. ${esc(x.chLabel || x.ch)}${x.at ? ` · ${ago(x.at)}` : ""}</small>`), `<button type="button" class="rm" data-rmkh="${esc(kid(x.src, x.slug))}" aria-label="Hapus dari riwayat">${ic("close")}</button>`)).join("")}</div>`) : ""; };
-const kFavHtml = () => { const f = readKFav(); return f.length ? kSection("Komik", `<div class="grid">${f.map(x => item(kcard({ ...x, latest: "" }, null, "<small>Komik</small>"), `<button type="button" class="rm fav-on" data-kfav="${esc(kid(x.src, x.slug))}" aria-label="Hapus dari favorit">${ic("heart-fill")}</button>`)).join("")}</div>`) : ""; };
 function historyView() {
   const hist = readHist();
   view.innerHTML = page(`<div class="page-head"><h2 class="t">Riwayat tonton</h2>${hist.length ? `<button type="button" class="btn ghost" data-clear="1">${ic("trash")}Hapus semua</button>` : ""}</div>` +
@@ -1034,7 +820,7 @@ function historyView() {
       ? `<div class="grid">${hist.map(x => item(
           card(x, histHref(x), `<small>${esc(histSub(x))}${x.at ? ` · ${ago(x.at)}` : ""}</small>`, progOf(x)),
           `<button type="button" class="rm" data-rmh="${esc(x.slug)}" aria-label="Hapus dari riwayat">${ic("close")}</button>`)).join("")}</div>`
-      : readKHist().length ? "" : `<div class="empty">${ic("history")}<p>Belum ada riwayat. Anime, donghua, drama China, film, dan komik yang kamu tonton atau baca akan muncul di sini.</p><a class="btn" href="#/">Cari anime</a></div>`) + kHistHtml());
+      : `<div class="empty">${ic("history")}<p>Belum ada riwayat. Tokusatsu, anime, donghua, dan film yang kamu tonton akan muncul di sini.</p><a class="btn" href="#/">Cari anime</a></div>`));
 }
 function favView() {
   const favs = readFav();
@@ -1042,7 +828,7 @@ function favView() {
     (favs.length
       ? `<div class="grid">${favs.map(x => item(card(x),
           `<button type="button" class="rm fav-on" data-fav="${esc(x.slug)}" aria-label="Hapus dari favorit">${ic("heart-fill")}</button>`)).join("")}</div>`
-      : readKFav().length ? "" : `<div class="empty">${ic("heart")}<p>Belum ada favorit. Tekan ikon hati di halaman anime atau komik untuk menyimpannya.</p><a class="btn" href="#/">Cari anime</a></div>`) + kFavHtml());
+      : `<div class="empty">${ic("heart")}<p>Belum ada favorit. Tekan ikon hati di halaman judul untuk menyimpannya.</p><a class="btn" href="#/">Cari anime</a></div>`));
 }
 document.addEventListener("click", e => {
   const f = e.target.closest("[data-fav]");
@@ -1054,271 +840,12 @@ document.addEventListener("click", e => {
     if (location.hash.startsWith("#/favorit")) favView();
     return;
   }
-  const kf = e.target.closest("[data-kfav]");
-  if (kf) {
-    e.preventDefault(); e.stopPropagation();
-    const id = kf.dataset.kfav, r = toggleKFav(id);
-    if (r === null) return toast("Gagal menyimpan favorit");
-    $$("[data-kfav]").filter(el => el.dataset.kfav === id).forEach(el => {
-      el.classList.toggle("fav-on", r); el.querySelector("use")?.setAttribute("href", r ? "#i-heart-fill" : "#i-heart");
-      const l = el.querySelector(".lbl"); if (l) l.textContent = r ? "Favorit" : "Tambah favorit";
-    });
-    toast(r ? "Ditambahkan ke favorit" : "Dihapus dari favorit");
-    if (location.hash.startsWith("#/favorit")) favView();
-    return;
-  }
-  const krm = e.target.closest("[data-rmkh]");
-  if (krm) { e.preventDefault(); store.set(KHIST, readKHist().filter(x => kid(x.src, x.slug) !== krm.dataset.rmkh)); historyView(); return; }
-  if (e.target.closest("[data-kclear]") && confirm("Hapus semua riwayat baca komik?")) { store.set(KHIST, []); historyView(); return; }
   const day = e.target.closest("[data-schedule-day]");
   if (day) { scheduleView(day.dataset.scheduleDay).catch(pageFail); return; }
   const r = e.target.closest("[data-rmh]");
   if (r) { e.preventDefault(); store.set(HIST, readHist().filter(x => x.slug !== r.dataset.rmh)); historyView(); return; }
   if (e.target.closest("[data-clear]") && confirm("Hapus semua riwayat tonton?")) { store.set(HIST, []); historyView(); }
 });
-
-// =====================================================================
-//  KOMIK (Komikcast + Voratoon) — pembaca ala web komik
-// =====================================================================
-const KSRC = { komikcast: "Komikcast", voratoon: "Voratoon" };
-const KREF = { komikcast: "https://komikcast.click/", voratoon: "https://v1.voratoon.com/" };
-const KFAV = "rena_kfav", KHIST = "rena_khist", KPOS = "rena_kpos", KMODE = "rena_kmode", KSRCP = "rena_ksrc";
-const kimg = (u, src) => (u ? `/api/image?url=${enc(u)}${KREF[src] ? `&ref=${enc(KREF[src])}` : ""}` : "");
-const kid = (src, slug) => `${src}|${slug}`;
-const kIndex = new Map();
-const kSrcPref = () => "voratoon"; // sementara hanya satu sumber
-const kCap = t => (t ? String(t).replace(/^./, c => c.toUpperCase()).toLowerCase().replace(/^./, c => c.toUpperCase()) : "");
-
-const readKFav = () => store.get(KFAV, []);
-const isKFav = id => readKFav().some(x => kid(x.src, x.slug) === id);
-function toggleKFav(id) {
-  const list = readKFav(), i = list.findIndex(x => kid(x.src, x.slug) === id);
-  if (i >= 0) { list.splice(i, 1); store.set(KFAV, list); return false; }
-  const s = kIndex.get(id); if (!s) return null;
-  list.unshift({ src: s.src, slug: s.slug, title: s.title, poster: s.poster, type: s.type, label: s.label, at: Date.now() });
-  store.set(KFAV, list.slice(0, 300));
-  return true;
-}
-const kfavBtn = id => `<button type="button" class="btn ghost lg ${isKFav(id) ? "fav-on" : ""}" data-kfav="${esc(id)}">${ic(isKFav(id) ? "heart-fill" : "heart")}<span class="lbl">${isKFav(id) ? "Favorit" : "Tambah favorit"}</span></button>`;
-
-const readKHist = () => store.get(KHIST, []);
-const saveKHist = e => store.set(KHIST, [e, ...readKHist().filter(x => kid(x.src, x.slug) !== kid(e.src, e.slug))].slice(0, 60));
-const readKPos = () => store.get(KPOS, {});
-const setKPos = (key, v) => { const p = readKPos(); p[key] = v; const ks = Object.keys(p); if (ks.length > 600) delete p[ks[0]]; store.set(KPOS, p); };
-const kPosKey = (src, slug, ch) => `${src}|${slug}|${ch}`;
-
-const kDetailCache = new Map();
-async function getKDetail(src, slug) {
-  const k = kid(src, slug);
-  if (!kDetailCache.has(k)) kDetailCache.set(k, await api(`/api/komik/detail?src=${src}&slug=${enc(slug)}`));
-  return kDetailCache.get(k);
-}
-const kChLabel = c => { const n = String(c.number ?? "").trim(); return n ? n : String(c.title || c.id).replace(/^chapter\s*/i, ""); };
-
-function kcard(s, href, sub) {
-  const id = kid(s.src, s.slug); kIndex.set(id, s);
-  const bad = !s.poster;
-  return `<a class="card kcard" href="${href || `#/kdetail/${s.src}/${enc(s.slug)}`}"><div class="poster ${bad ? "image-failed" : ""}">${bad ? "" : `<img loading="lazy" src="${esc(kimg(s.poster, s.src))}" alt="${esc(s.title)}" onerror="this.removeAttribute('src');this.closest('.poster').classList.add('image-failed')">`}<span class="kph">${esc(s.title)}</span>${s.label || s.type ? `<span class="badge">${esc(s.label || kCap(s.type))}</span>` : ""}${s.rating && +s.rating ? `<span class="rate">${ic("star")}${esc(s.rating)}</span>` : ""}</div><h3>${esc(s.title)}</h3>${sub || (s.latest !== undefined && s.latest !== "" ? `<small>Ch. ${esc(s.latest)}</small>` : "")}</a>`;
-}
-
-async function komikHome(src, pg, q) {
-  loading();
-  src = kSrcPref();
-  let items, err = "";
-  try { items = await api(`/api/komik/list?src=${src}&page=${pg}&q=${enc(q || "")}`); } catch (e) { items = []; err = e.message; }
-  const base = q ? `#/komik/cari/${src}/${enc(q)}` : `#/komik/${src}`;
-  const hist = readKHist().slice(0, 12);
-  const cont = !q && pg === 1 && hist.length
-    ? `<section class="sec"><div class="sec-head"><h2>Lanjut baca</h2><a href="#/riwayat">Riwayat${ic("chev-r")}</a></div><div class="rail">${hist.map(x => kcard({ ...x, latest: "" }, `#/baca/${x.src}/${enc(x.slug)}/${enc(x.ch)}`, `<small>Ch. ${esc(x.chLabel || x.ch)}</small>`)).join("")}</div></section>` : "";
-  view.innerHTML = page(`<div class="page-head"><h2 class="t">Komik</h2></div>
-    <form class="ksearch" id="ksearch" autocomplete="off">${ic("search2")}<input id="kq" type="search" placeholder="Cari manhwa, manga" value="${esc(q || "")}" enterkeyhint="search"><button class="btn" type="submit">Cari</button></form>
-    ${cont}
-    <h2 class="t" style="margin-bottom:14px">${q ? `Hasil: ${esc(q)}` : "Update terbaru"}</h2>` +
-    (items.length ? `<div class="grid">${items.map(s => kcard(s)).join("")}</div>` : err ? `<div class="state" style="padding:60px 10px">Gagal memuat komik: ${esc(err)}<br><br><button class="btn" onclick="route()">Coba lagi</button></div>` : '<div class="state">Tidak ada komik.</div>') +
-    (q && src === "voratoon" ? "" : `<div class="pager"><a class="btn ghost" aria-disabled="${pg <= 1}" href="${base}/${pg - 1}" aria-label="Sebelumnya">${ic("chev-l")}</a><b>${pg}</b><a class="btn ghost" aria-disabled="${!items.length || (src === "komikcast" && items.length < 24) || !!q}" href="${base}/${pg + 1}" aria-label="Berikutnya">${ic("chev-r")}</a></div>`));
-  $("#ksearch").onsubmit = e => { e.preventDefault(); const v = $("#kq").value.trim(); location.hash = v ? `#/komik/cari/${src}/${enc(v)}/1` : `#/komik/${src}/1`; };
-}
-
-async function komikDetail(src, slug) {
-  loading();
-  const d = await getKDetail(src, slug);
-  const id = kid(src, slug);
-  kIndex.set(id, { src, slug, title: d.title, poster: d.poster, type: d.type, label: kCap(d.type), rating: d.rating });
-  document.title = `${d.title} — renanime`;
-  const chs = d.chapters || [];
-  const last = readKHist().find(x => kid(x.src, x.slug) === id);
-  const first = chs[0], start = last?.ch || first?.id;
-  const bg = kimg(d.poster, src);
-  const genres = (d.genres || []).map(g => `<span>${esc(g)}</span>`).join("");
-  const meta = [d.type && ["Tipe", d.type], d.status && ["Status", d.status], d.author && ["Author", d.author], chs.length && ["Chapter", String(chs.length)]].filter(Boolean);
-  const doneSet = readKPos();
-  const list = (desc) => (desc ? [...chs].reverse() : chs).map(c => `<a class="${c.id === start ? "on" : doneSet[kPosKey(src, slug, c.id)]?.done ? "read" : ""}" href="#/baca/${src}/${enc(slug)}/${enc(c.id)}">${esc(kChLabel(c))}</a>`).join("");
-  view.innerHTML = `
-  <div class="detail-hero">
-    <div class="detail-bg" style="background-image:url('${esc(bg)}')"></div>
-    <div class="wrap detail-inner">
-      <div class="detail-poster"><div class="poster">${d.poster ? `<img src="${esc(bg)}" alt="${esc(d.title)}" onerror="this.removeAttribute('src')">` : ""}</div></div>
-      <div class="detail-info">
-        <h1>${esc(d.title)}</h1>
-        ${d.rating && +d.rating ? `<div class="detail-score">${ic("star")}${esc(d.rating)}</div>` : ""}
-        ${genres ? `<div class="chips">${genres}</div>` : ""}
-        <div class="meta-grid">${meta.map(([l, v]) => `<div class="meta-item"><label>${esc(l)}</label><span>${esc(v)}</span></div>`).join("")}</div>
-        <p class="syn">${esc(d.synopsis) || "Sinopsis belum tersedia."}</p>
-        <div class="detail-actions">
-          ${start ? `<a class="btn lg" href="#/baca/${src}/${enc(slug)}/${enc(start)}">${ic("book")}${last ? "Lanjut Ch " + esc(last.chLabel || last.ch) : "Mulai baca"}</a>` : '<span class="state" style="padding:0">Belum ada chapter.</span>'}
-          ${kfavBtn(id)}
-        </div>
-      </div>
-    </div>
-  </div>
-  <div class="wrap ep-block"><div class="page-head"><h2 class="t">Chapter (${chs.length})</h2><button type="button" class="btn ghost" id="kSort" data-desc="1">Terbaru ↓</button></div><div class="eps kchs" id="kChs">${list(true)}</div></div>`;
-  const sortBtn = $("#kSort");
-  sortBtn.onclick = () => { const desc = sortBtn.dataset.desc !== "1"; sortBtn.dataset.desc = desc ? "1" : "0"; sortBtn.textContent = desc ? "Terbaru ↓" : "Terlama ↑"; $("#kChs").innerHTML = list(desc); };
-}
-
-// ---------- pembaca ----------
-let curReader = null;
-function destroyReader() { curReader?.destroy(); curReader = null; }
-
-async function readerView(src, slug, chId) {
-  loading();
-  const [d, ch] = await Promise.all([getKDetail(src, slug), api(`/api/komik/chapter?src=${src}&slug=${enc(slug)}&ch=${enc(chId)}`)]);
-  const chs = d.chapters || [], idx = chs.findIndex(c => c.id === chId);
-  const cur = chs[idx] || { id: chId, title: `Chapter ${chId}`, number: chId };
-  const prev = idx > 0 ? chs[idx - 1] : null, next = idx >= 0 && idx < chs.length - 1 ? chs[idx + 1] : null;
-  const hrefOf = c => `#/baca/${src}/${enc(slug)}/${enc(c.id)}`;
-  const id = kid(src, slug), pk = kPosKey(src, slug, chId), label = kChLabel(cur);
-  document.title = `${d.title} Ch ${label} — renanime`;
-  let mode = store.get(KMODE, "webtoon") === "paged" ? "paged" : "webtoon";
-  const pages = ch.pages, total = pages.length;
-  let pageNo = 0;
-
-  view.innerHTML = `<div class="reader" id="reader">
-    <div class="rd-prog"><i id="rdProg"></i></div>
-    <div class="rd-top" id="rdTop">
-      <a class="icon-btn" href="#/kdetail/${src}/${enc(slug)}" aria-label="Kembali">${ic("arrow-l")}</a>
-      <div class="rd-title"><b>${esc(d.title)}</b><span>Chapter ${esc(label)}</span></div>
-      <button type="button" class="icon-btn" id="rdMode" aria-label="Ganti mode baca">${ic(mode === "paged" ? "fs" : "tune")}</button>
-    </div>
-    <div class="rd-strip" id="rdStrip"></div>
-    <div class="rd-end" id="rdEnd">
-      <p>${next ? `Selesai Chapter ${esc(label)}` : "Kamu sudah sampai chapter terbaru"}</p>
-      <div class="rd-end-btns">
-        <a class="btn ghost lg" aria-disabled="${!prev}" ${prev ? `href="${hrefOf(prev)}"` : ""}>${ic("chev-l")}Sebelumnya</a>
-        ${next ? `<a class="btn lg" href="${hrefOf(next)}">Berikutnya${ic("chev-r")}</a>` : `<a class="btn lg" href="#/kdetail/${src}/${enc(slug)}">Daftar chapter</a>`}
-      </div>
-    </div>
-    <div class="rd-bar" id="rdBar">
-      <a class="btn ghost" aria-disabled="${!prev}" ${prev ? `href="${hrefOf(prev)}"` : ""} aria-label="Chapter sebelumnya">${ic("chev-l")}</a>
-      <button type="button" class="rd-sel" id="rdSel">Ch ${esc(label)}<small id="rdPg">${total} hal</small></button>
-      <a class="btn ghost" aria-disabled="${!next}" ${next ? `href="${hrefOf(next)}"` : ""} aria-label="Chapter berikutnya">${ic("chev-r")}</a>
-    </div>
-    <div class="rd-sheet" id="rdSheet" hidden><div class="rd-sheet-in"><div class="rd-sheet-head"><b>Pilih chapter</b><button type="button" class="icon-btn" id="rdSheetX" aria-label="Tutup">${ic("close")}</button></div><div class="rd-list" id="rdList">${[...chs].reverse().map(c => `<a class="${c.id === chId ? "on" : ""}" href="${hrefOf(c)}">${esc(kChLabel(c))}</a>`).join("")}</div></div></div>
-  </div>`;
-
-  const strip = $("#rdStrip"), reader = $("#reader"), prog = $("#rdProg"), pgLabel = $("#rdPg");
-  const imgTag = (u, i) => `<img class="rd-img" data-i="${i}" ${i < 3 ? "" : 'loading="lazy"'} decoding="async" src="${esc(kimg(u, src))}" alt="Halaman ${i + 1}">`;
-  const bindImgs = () => $$(".rd-img", strip).forEach(im => {
-    im.onload = () => im.classList.add("ok");
-    if (im.complete && im.naturalWidth) im.classList.add("ok");
-    im.onerror = () => { if (im.dataset.retry) return im.classList.add("bad"); im.dataset.retry = "1"; setTimeout(() => { im.src = kimg(pages[+im.dataset.i], src) + "&_=" + Date.now(); }, 600); };
-  });
-  const retryBad = e => { const im = e.target.closest(".rd-img.bad"); if (im) { im.classList.remove("bad"); im.dataset.retry = ""; im.src = kimg(pages[+im.dataset.i], src) + "&_=" + Date.now(); } };
-  strip.addEventListener("click", retryBad);
-
-  const saved = readKPos()[pk];
-  const upd = () => {
-    const x = readKPos()[pk] || {};
-    setKPos(pk, { ...x, i: mode === "paged" ? pageNo : x.i || 0, done: x.done || false });
-  };
-  saveKHist({ src, slug, title: d.title, poster: d.poster, type: d.type, label: kCap(d.type), ch: chId, chLabel: label, at: Date.now() });
-
-  let hideTimer = 0, lastY = scrollY, ticking = false;
-  const setUi = on => reader.classList.toggle("ui-off", !on);
-  const curImg = () => { // gambar yang sedang berada di tengah layar atas
-    const ims = $$(".rd-img", strip); let best = 0;
-    for (let i = 0; i < ims.length; i++) { if (ims[i].getBoundingClientRect().top <= innerHeight * .35) best = i; else break; }
-    return best;
-  };
-  const onScroll = () => {
-    if (mode !== "webtoon" || ticking) return; ticking = true;
-    requestAnimationFrame(() => {
-      ticking = false;
-      const max = document.documentElement.scrollHeight - innerHeight, y = scrollY;
-      prog.style.width = max > 0 ? Math.min(100, y / max * 100) + "%" : "0";
-      if (Math.abs(y - lastY) > 8) { setUi(y < lastY || y < 60); lastY = y; }
-      const i = curImg(); pgLabel.textContent = `${i + 1} / ${total}`;
-      clearTimeout(hideTimer);
-      hideTimer = setTimeout(() => { const x = readKPos()[pk] || {}; setKPos(pk, { i, done: x.done || max - y < 160 }); }, 350);
-    });
-  };
-
-  const renderWebtoon = () => {
-    reader.classList.remove("paged"); reader.classList.add("webtoon");
-    strip.innerHTML = pages.map(imgTag).join(""); bindImgs();
-    $("#rdEnd").hidden = false; setUi(true);
-    const start = saved?.i && !saved.done ? saved.i : 0;
-    if (start > 0) { requestAnimationFrame(() => { $$(".rd-img", strip)[start]?.scrollIntoView({ block: "start" }); toast(`Lanjut dari halaman ${start + 1}`); }); }
-    onScroll();
-  };
-  const showPage = n => {
-    pageNo = Math.max(0, Math.min(total - 1, n));
-    strip.innerHTML = imgTag(pages[pageNo], pageNo); bindImgs();
-    [1, 2].forEach(k => { if (pages[pageNo + k]) new Image().src = kimg(pages[pageNo + k], src); });
-    prog.style.width = ((pageNo + 1) / total * 100) + "%"; pgLabel.textContent = `${pageNo + 1} / ${total}`;
-    const x = readKPos()[pk] || {}; setKPos(pk, { i: pageNo, done: x.done || pageNo === total - 1 });
-    scrollTo(0, 0);
-  };
-  const stepPage = dir => {
-    const n = pageNo + dir;
-    if (n < 0) { if (prev) location.hash = hrefOf(prev); return; }
-    if (n >= total) { if (next) location.hash = hrefOf(next); else toast("Sudah di halaman terakhir"); return; }
-    showPage(n);
-  };
-  const renderPaged = () => {
-    reader.classList.remove("webtoon"); reader.classList.add("paged");
-    $("#rdEnd").hidden = true; setUi(true);
-    showPage(saved?.i && !saved.done ? Math.min(saved.i, total - 1) : 0);
-  };
-  const render = () => (mode === "paged" ? renderPaged() : renderWebtoon());
-
-  // ketuk: di mode webtoon = tampil/sembunyi bar; di mode halaman = kiri/kanan ganti halaman, tengah = bar
-  const onTap = e => {
-    if (e.target.closest(".rd-top,.rd-bar,.rd-sheet,.rd-end,.rd-img.bad")) return;
-    if (mode === "paged") {
-      const x = e.clientX / innerWidth;
-      if (x < .3) return stepPage(-1);
-      if (x > .7) return stepPage(1);
-    }
-    setUi(reader.classList.contains("ui-off"));
-  };
-  reader.addEventListener("click", onTap);
-  const onKey = e => {
-    if (/input|textarea|select/i.test(e.target.tagName) || !$("#rdSheet").hidden) return;
-    const k = e.key.toLowerCase();
-    if (mode === "paged" && (k === "arrowright" || k === "d")) stepPage(1);
-    else if (mode === "paged" && (k === "arrowleft" || k === "a")) stepPage(-1);
-    else if (k === "n" && next) location.hash = hrefOf(next);
-    else if (k === "p" && prev) location.hash = hrefOf(prev);
-  };
-  addEventListener("keydown", onKey);
-  addEventListener("scroll", onScroll, { passive: true });
-
-  $("#rdMode").onclick = e => {
-    e.stopPropagation();
-    mode = mode === "paged" ? "webtoon" : "paged"; store.set(KMODE, mode);
-    $("#rdMode use").setAttribute("href", mode === "paged" ? "#i-fs" : "#i-tune");
-    scrollTo(0, 0); render(); toast(mode === "paged" ? "Mode halaman: ketuk kiri/kanan" : "Mode scroll (webtoon)");
-  };
-  const sheet = $("#rdSheet");
-  $("#rdSel").onclick = e => { e.stopPropagation(); sheet.hidden = false; $(".on", sheet)?.scrollIntoView({ block: "center" }); };
-  const closeSheet = () => { sheet.hidden = true; };
-  $("#rdSheetX").onclick = closeSheet;
-  sheet.addEventListener("click", e => { if (e.target === sheet || e.target.closest("a")) closeSheet(); });
-
-  render();
-  curReader = { destroy() { removeEventListener("scroll", onScroll); removeEventListener("keydown", onKey); clearTimeout(hideTimer); upd(); } };
-}
 
 // ---------- dock liquid glass ----------
 const DOCK_KEYS = ["home", "ongoing", "movie", "schedule", "fav", "history"];
@@ -1427,7 +954,7 @@ const dockApi = initDock();
 const sov = $("#sov"), qIn = $("#q"), sxBody = $("#sxBody"), sxSheet = $("#sxSheet");
 const recentQ = () => store.get("rena_sq", []);
 const nk = t => String(t || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-const FORMATS = ["TV", "Movie", "OVA", "ONA", "Special", "Donghua", "Drama China"];
+const FORMATS = ["TV", "Movie", "OVA", "ONA", "Special", "Donghua"];
 const STATUSES = [["ongoing", "Ongoing"], ["completed", "Completed"]];
 const sf = { genre: "", genreName: "", format: "", status: "" };
 let genreList = null, sxOpen = "", sxTok = 0, sxTimer;
@@ -1482,14 +1009,12 @@ async function runSearch(now) {
     sxBody.innerHTML = '<div class="sx-skel"></div><div class="sx-skel"></div><div class="sx-skel"></div><div class="sx-skel"></div>';
     let items = [];
     try {
-      if (sf.format === "Drama China") {
-        items = q ? await api(`/api/list?kind=drama-search&value=${enc(q)}&page=1`) : await api("/api/list?kind=drama&value=&page=1");
-      } else if (sf.genre) {
+      if (sf.genre) {
         items = await api(`/api/list?kind=genre&value=${enc(sf.genre)}&page=1`);
         if (q) items = items.filter(x => nk(x.title).includes(nk(q)));
       } else if (q) items = await api(`/api/list?kind=search&value=${enc(q)}&page=1`);
       else {
-        const lists = await Promise.allSettled(["ongoing", "trending", "recommendation", "donghua"].map(k => api(`/api/list?kind=${k}&value=&page=1`)));
+        const lists = await Promise.allSettled(["ongoing", "trending", "recommendation", "donghua", "toku"].map(k => api(`/api/list?kind=${k}&value=&page=1`)));
         const seen = new Set();
         items = lists.flatMap(r => r.status === "fulfilled" ? r.value : []).filter(x => !seen.has(x.slug) && seen.add(x.slug));
       }
@@ -1538,21 +1063,17 @@ addEventListener("scroll", onScroll, { passive: true });
 function setNav(a, b) {
   let key = "";
   if (!a) key = "home";
-  else if (a === "list") key = ["ongoing", "movie"].includes(b) ? b : ["trending", "recommendation", "donghua", "drama"].includes(b) ? "home" : "";
-  else if (["komik", "kdetail", "baca"].includes(a)) key = "home";
+  else if (a === "list") key = ["ongoing", "movie"].includes(b) ? b : ["trending", "recommendation", "donghua", "toku"].includes(b) ? "home" : "";
   else if (a === "jadwal") key = "schedule";
   else if (a === "favorit") key = "fav";
   else if (a === "riwayat") key = "history";
   dockApi.set(DOCK_KEYS.indexOf(key));
   document.body.classList.toggle("is-home", !a);
   document.body.classList.toggle("is-watch", a === "watch");
-  document.body.classList.toggle("is-reader", a === "baca");
 }
 async function route() {
   const [a, b, c, d, e5] = location.hash.replace(/^#\/?/, "").split("/").map(x => decodeURIComponent(x));
   destroyPlayer();
-  destroyReader();
-  window.__reelClose?.(true);
   closeSearch();
   setNav(a, b);
   scrollTo(0, 0); onScroll();
@@ -1560,13 +1081,9 @@ async function route() {
   try {
     if (a === "anime" && b) await animeView(b);
     else if (a === "movie" && b) await movieView(b);
-    else if (a === "drama" && b) await dramaView(b);
     else if (a === "watch" && b && c) await watch(b, c);
     else if (a === "list" && b) await listView(b, c || "-", parseInt(d) || 1);
     else if (a === "search" && b) await listView("search", b, parseInt(c) || 1, `Hasil: ${esc(b)}`);
-    else if (a === "komik") await (b === "cari" ? komikHome(c, parseInt(e5) || 1, d || "") : komikHome(b, parseInt(c) || 1, ""));
-    else if (a === "kdetail" && b && c) await komikDetail(b, c);
-    else if (a === "baca" && b && c && d) await readerView(b, c, d);
     else if (a === "jadwal") await scheduleView(b || WEEKDAYS[(new Date().getDay() + 6) % 7]);
     else if (a === "favorit") favView();
     else if (a === "riwayat") historyView();
