@@ -10,11 +10,14 @@ import * as tk from "./scrape/tokusatsu.js";
 import * as kk from "./scrape/komik.js";
 import * as sg from "./scrape/shinigami.js";
 import * as st from "./scrape/stickers.js";
+import * as pp from "./scrape/piupiu.js";
+import * as od from "./scrape/otakudesu.js";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 const PORT = process.env.PORT || 3000;
 app.use(express.static(path.join(root, "public")));
+app.use("/api/admin/db/restore", express.json({ limit: "60mb" })); // restore DB butuh body besar
 app.use(express.json({ limit: "80kb" }));
 // ---- pencatat katalog untuk panel admin: item unik yang pernah tampil per kategori ----
 const CATS = ["anime", "animemovie", "donghua", "komik", "movie", "toku"];
@@ -269,6 +272,131 @@ app.get("/api/provider/nanime/episodes", wrap(req => nanime(`/episode/anime/${en
 app.get("/api/provider/nanime/episode", wrap(req => nanime(`/episode/${encodeURIComponent(req.query.id || "")}`)));
 app.get("/api/provider/nanime/schedule", wrap(() => cached("nanime:schedule", 3*60e3, async () => nanimeItems(await nanime("/anime/schedule")).map(x => ({ ...normNanime(x), raw: x })))));
 
+
+// ---------- provider tambahan: PiuPiu ----------
+const normPiu = (p = {}) => {
+  const img = p.image || "";
+  return {
+    label: p.type === "movie" ? "Movie" : "Serie",
+    id: String(p.id ?? ""), slug: `piupiu-${p.id ?? ""}`, title: p.title || "Tanpa judul",
+    poster: img, banner: img, type: p.typeName || "", status: p.label || "",
+    rating: p.score ?? "", year: p.year ?? "", synopsis: "", genres: [], studio: "",
+    airingDay: p.day || "", latestEp: p.sublabel || "", provider: "piupiu"
+  };
+};
+const piuUnique = list => { const seen = new Set(); return list.filter(x => x.id && !seen.has(x.id) && seen.add(x.id)); };
+// Stream satu episode: tiap source -> /stream/play -> server (play) x kualitas. Urutan server dipertahankan.
+const piuStreams = async sources => {
+  const out = [];
+  for (const src of sources || []) {
+    if (!src?.playId) continue;
+    try {
+      const data = await cached(`piu:stream:${src.playId}`, 8 * 60e3, () => pp.stream(src.playId));
+      for (const sv of data.servers) {
+        const q = sv.play.filter(x => x.url).sort((a, b) => resNum(b.quality) - resNum(a.quality));
+        for (const x of q) out.push({ url: x.url, name: "", reso: resNum(x.quality), host: sv.serverName });
+      }
+      if (out.length) break;
+    } catch (e) { console.warn("PiuPiu stream gagal:", e.message); }
+  }
+  return maskStreams(out);
+};
+const piuDetail = async id => {
+  const d = await pp.details(id);
+  const seasons = [...(d.seasons || [])].sort((a, b) => (a.position ?? 0) - (b.position ?? 0)).slice(0, 8);
+  const multi = seasons.length > 1;
+  const raw = [];
+  if (seasons.length) {
+    const lists = await Promise.all(seasons.map(x => pp.season(x.id).catch(() => ({ episodes: [] }))));
+    lists.forEach((l, si) => l.episodes.forEach(e => raw.push({ e, prefix: multi ? (seasons[si].name || `Season ${si + 1}`) + " · " : "" })));
+  } else if (d.movieSource) raw.push({ e: { id: d.id, title: d.title, created: d.created, sources: [d.movieSource] }, prefix: "" });
+  const episodes = raw.map(({ e, prefix }, i) => ({
+    episode: String(i + 1), title: prefix + (e.title || `Episode ${i + 1}`), streams: [], providerEpisodeId: String(e.id ?? i + 1),
+    thumb: "", date: String(e.created || ""), views: "", _sources: e.sources
+  }));
+  await poolRun(episodes, 6, async ep => { ep.streams = await piuStreams(ep._sources); });
+  episodes.forEach(ep => delete ep._sources);
+  const s = normPiu({ id: d.id, title: d.title, type: d.type, typeName: d.typeName, label: d.label, image: d.poster || d.cover, score: d.rating ?? d.imdb, year: d.year, sublabel: d.sublabel });
+  return {
+    series: { ...s, banner: d.cover || d.coverDesktop || s.poster, synopsis: d.description || "", genres: d.genres.map(g => g.name).filter(Boolean), type: d.typeName || "Serie" },
+    episodes
+  };
+};
+const PIU_OPS = {
+  home: q => pp.home(), search: q => pp.search(q.q, q.page), suggest: q => pp.suggest(q.q), detail: q => pp.details(q.id),
+  season: q => pp.season(q.id), genres: () => pp.genres(), genre: q => pp.genre(q.id, q.page),
+  list: q => pp.list({ genreId: q.genreId || null, page: q.page || 1, order: q.order || null, q: q.q || null, mode: q.mode || null }),
+  jadwal: q => pp.jadwal({ day: q.day || null, page: q.page || 1 }), status: q => pp.status(q.id),
+  stream: q => pp.stream(q.id), actor: q => pp.actor(q.id), leaderboard: () => pp.leaderboard(),
+  events: () => pp.events(), info: () => pp.info(), packages: () => pp.packages(), flash: () => pp.flashSales()
+};
+app.get("/api/provider/piupiu/:op", wrap(req => {
+  const fn = PIU_OPS[req.params.op];
+  if (!fn) throw new Error(`Operasi PiuPiu tidak dikenal: ${req.params.op}`);
+  return cached(`piu:${req.params.op}:${JSON.stringify(req.query)}`, 2 * 60e3, () => fn(req.query));
+}));
+
+// ---------- provider tambahan: Otakudesu (upcoming + katalog) ----------
+const otakuSlug = x => `otaku-${x.slug}`;
+const normOtaku = x => {
+  const g = x.genres;
+  return {
+    id: String(x.id ?? x.slug), slug: otakuSlug(x), title: x.title || "Tanpa judul",
+    poster: x.poster || "", banner: x.cover || x.poster || "",
+    type: x.type || "TV", label: labelFor(x.type || ""),
+    status: x.status === "upcoming" ? "Upcoming" : (x.statusName || x.status || ""),
+    rating: x.score != null ? String(x.score) : "", year: x.year ? String(x.year) : (x.start ? x.start.slice(0, 4) : ""),
+    start: x.start || "", synopsis: x.synopsis || "",
+    genres: normGenres(Array.isArray(g) ? g : typeof g === "string" ? g.split(/\s*,\s*/).filter(Boolean) : []),
+    studio: "", airingDay: x.dayName || "", latestEp: x.latestEpisode != null ? String(x.latestEpisode) : "",
+    provider: "otakudesu"
+  };
+};
+const absUrl = u => !u ? "" : /^https?:\/\//.test(u) ? u : u.startsWith("//") ? `https:${u}` : `https://otakudesuku.com${u.startsWith("/") ? "" : "/"}${u}`;
+// Cadangan: AniList (anime yang belum rilis) bila Otakudesu kosong/diblokir.
+const ALQ = "query($p:Int){Page(page:$p,perPage:24){media(type:ANIME,status:NOT_YET_RELEASED,sort:POPULARITY_DESC,isAdult:false){id title{romaji english} coverImage{extraLarge large} bannerImage startDate{year month day} genres description(asHtml:false) format studios(isMain:true){nodes{name}}}}}";
+const normUpc = m => {
+  const d = m.startDate || {}, pad = n => String(n).padStart(2, "0");
+  return {
+    id: `upc-${m.id}`, slug: `upc-${m.id}`, title: m.title?.english || m.title?.romaji || "Tanpa judul",
+    poster: m.coverImage?.extraLarge || m.coverImage?.large || "", banner: m.bannerImage || m.coverImage?.extraLarge || "",
+    type: m.format || "TV", label: labelFor(m.format || ""), status: "Upcoming", rating: "",
+    year: d.year ? String(d.year) : "", start: d.year && d.month ? `${d.year}-${pad(d.month)}-${pad(d.day || 1)}` : "",
+    synopsis: cleanText(m.description), genres: normGenres(m.genres || []), studio: m.studios?.nodes?.[0]?.name || "",
+    airingDay: "", latestEp: "", provider: "otakudesu"
+  };
+};
+const upcomingFallback = async (page = 1) => {
+  const j = await jsonFetch("https://graphql.anilist.co", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ query: ALQ, variables: { p: page } }) });
+  return (j.data?.Page?.media || []).map(normUpc);
+};
+const otakuUpcoming = async (page = 1) => {
+  try {
+    if (page === 1) {
+      const list = (await od.upcoming()).map(x => normOtaku({ ...x, poster: absUrl(x.poster), cover: absUrl(x.cover) })).filter(x => x.poster);
+      if (list.length) return list;
+      console.warn("Otakudesu upcoming kosong, pakai AniList");
+    }
+  } catch (e) { console.warn("Otakudesu upcoming gagal, pakai AniList:", e.message); }
+  return upcomingFallback(page);
+};
+const otakuDetail = async slug => {
+  const d = await od.detail(slug);
+  const eps = (d.episodesList || []).map(e => ({ episode: String(e.episodeNumber ?? ""), title: e.title || "", streams: [], providerEpisodeId: String(e.id ?? ""), watchUrl: e.watchUrl })).sort(byNumber);
+  return { series: normOtaku(d), episodes: eps };
+};
+const OD_OPS = {
+  catalogue: () => od.catalogue(), home: () => od.home(), ongoing: () => od.ongoing(), complete: () => od.complete(),
+  movies: () => od.movies(), upcoming: () => od.upcoming(), top: () => od.top(), all: () => od.listAll(),
+  search: q => od.search(q.q), schedule: q => od.schedule(q.day), genres: () => od.genres(), genre: q => od.genre(q.name),
+  season: q => od.season(q.year, q.name), detail: q => od.detail(q.id), episodes: q => od.episodes(q.id),
+  episode: q => od.episode(q.url), stream: q => od.stream(q.url), sitemap: () => od.sitemap()
+};
+app.get("/api/provider/otakudesu/:op", wrap(req => {
+  const fn = OD_OPS[req.params.op];
+  if (!fn) throw new Error(`Operasi Otakudesu tidak dikenal: ${req.params.op}`);
+  return cached(`od:${req.params.op}:${JSON.stringify(req.query)}`, 2 * 60e3, () => fn(req.query));
+}));
 
 // ---------- IDLIX catalog metadata (Movie section; no stream extraction) ----------
 const IDLIX_BASE = "https://api.idlixku.com/api";
@@ -723,17 +851,22 @@ app.get("/api/health", (_, res) => res.json({ status: true, name: "renanime", pr
 app.get("/api/genres", wrap(() => al.genres().map(g => ({ name: g.name, slug: g.slug.replace(/\/+$/, "") }))));
 
 app.get("/api/home", wrap(() => cached("home", 3 * 60e3, async () => {
-  const [primaryHome, nanoLatest, nanoPopular, tokuHome] = await Promise.allSettled([
+  const [primaryHome, nanoLatest, nanoPopular, tokuHome, piuHome, otakuUp] = await Promise.allSettled([
     al.home(),
     nanime("/anime/latest", { page: 1, limit: 24 }),
     nanime("/anime/popular/donghua", { page: 1, limit: 24 }),
-    withTimeout(tokuMany(4), 30000)
+    withTimeout(tokuMany(4), 30000),
+    withTimeout(pp.home(), 20000),
+    withTimeout(otakuUpcoming(), 20000)
   ]);
+  const piuAll = piuHome.status === "fulfilled" ? piuUnique([...(piuHome.value.latest || []), ...(piuHome.value.customLists || [])].flatMap(x => x?.posters || []).map(normPiu)) : [];
+  const piuOngoing = piuAll.filter(x => /ongoing/i.test(x.status));
   const h = primaryHome.status === "fulfilled" ? primaryHome.value : {};
   const primary = {
     banners: series(h.banners), trending: series(h.trending),
     ongoing: series(h.ongoing), movies: series(h.movies),
-    recommendations: series(h.recommendations)
+    recommendations: series(h.recommendations),
+    upcoming: otakuUp.status === "fulfilled" ? otakuUp.value : []
   };
   const latest = nanoLatest.status === "fulfilled" ? nanimeItems(nanoLatest.value).map(normNanimeSeries) : [];
   const popular = nanoPopular.status === "fulfilled" ? nanimeItems(nanoPopular.value).map(normNanimeSeries) : [];
@@ -746,8 +879,9 @@ app.get("/api/home", wrap(() => cached("home", 3 * 60e3, async () => {
     });
   };
   primary.trending = merge(primary.trending, primary.trending.length ? [] : popular, latest);
-  primary.ongoing = merge(primary.ongoing, latest);
-  primary.recommendations = merge(primary.recommendations, primary.recommendations.length ? [] : popular, latest);
+  primary.upcoming = merge(primary.upcoming || []);
+  primary.ongoing = merge(primary.ongoing, latest, piuOngoing);
+  primary.recommendations = merge(primary.recommendations, primary.recommendations.length ? [] : popular, latest, piuAll);
   primary.banners = merge(primary.banners, primary.trending).slice(0, 12);
   primary.donghua = asLabel(popular, "Donghua");
   try { primary.animeMovies = merge(await animeMovieList(), asLabel(primary.movies, "Movie")); } catch (e) { console.warn("Anime movie gagal:", e.message); primary.animeMovies = asLabel(primary.movies, "Movie"); }
@@ -769,7 +903,9 @@ app.get("/api/schedule", wrap(() => cached("schedule", 3 * 60e3, async () => {
   // Scraper utama hanya dipakai sebagai cadangan bila punya metadata hari tayang.
   let old = [];
   try { old = series(await al.ongoing()).map(x => ({ ...x, airingDay: String(x.airingDay || "").trim() })).filter(x => x.airingDay); } catch {}
-  const merged = [...nano, ...old];
+  let piu = [];
+  try { piu = (await withTimeout(Promise.all(["senin", "selasa", "rabu", "kamis", "jumat", "sabtu", "minggu"].map(day => pp.jadwal({ day }).then(r => r.results.map(x => ({ ...normPiu(x), airingDay: day[0].toUpperCase() + day.slice(1) })))) ), 20000)).flat(); } catch (e) { console.warn("Jadwal PiuPiu gagal:", e.message); }
+  const merged = [...nano, ...piu, ...old];
   const seen = new Set();
   return merged.filter(x => { const k = `${String(x.title).toLowerCase()}|${String(x.airingDay).toLowerCase()}`; if (seen.has(k)) return false; seen.add(k); return true; });
 })));
@@ -783,17 +919,19 @@ app.get("/api/list", wrap(req => {
     if (kind === "toku") return (await (value && value !== "-" ? tokuList(String(value), page) : tokuAllPage(page))).filter(hasPoster);
     try {
       if (kind === "animemovie") return page === 1 ? (await animeMovieList()).filter(hasPoster) : [];
+      if (kind === "upcoming") return (await otakuUpcoming(page)).filter(hasPoster);
       if (kind === "movie") return (await resolveMovies(await idlixMovieList("popularity", page))).filter(hasPoster);
       if (kind === "donghua") return asLabel(nanimeItems(await nanime("/anime/popular/donghua", { page, limit })).map(normNanimeSeries), "Donghua").filter(hasPoster);
       if (kind === "search") {
         const wantK = req.query.komik === "1" && page === 1;
-        const [a, n, t, k] = await Promise.allSettled([al.search(value, p), nanime("/anime/live-search", { q: value }), withTimeout(tokuSearch(String(value), page), 10000), wantK ? withTimeout(kk.search(String(value)), 10000) : Promise.resolve([])]);
+        const [a, n, t, k, pu] = await Promise.allSettled([al.search(value, p), nanime("/anime/live-search", { q: value }), withTimeout(tokuSearch(String(value), page), 10000), wantK ? withTimeout(kk.search(String(value)), 10000) : Promise.resolve([]), withTimeout(pp.search(value, page), 10000)]);
         const primary = a.status === "fulfilled" ? series(a.value) : [];
         const fallback = n.status === "fulfilled" ? nanimeItems(n.value).map(normNanimeSeries) : [];
         const toku = t.status === "fulfilled" ? t.value : [];
+        const piu = pu.status === "fulfilled" ? pu.value.results.map(normPiu) : [];
         const seen = new Set();
         const komik = k.status === "fulfilled" ? k.value.filter(x => x.slug && x.poster).slice(0, 10).map(x => ({ slug: x.slug, title: x.title, poster: x.poster, type: kLabel(x.type), label: kLabel(x.type), mediaType: "komik", status: "" })) : [];
-        return [...primary, ...fallback, ...toku, ...komik].filter(x => { const k = (x.mediaType === "komik" ? "k:" : "") + String(x.title || "").toLowerCase().replace(/[^a-z0-9]/g, ""); if (!k || k === "k:" || seen.has(k)) return false; seen.add(k); return true; });
+        return [...primary, ...fallback, ...piu, ...toku, ...komik].filter(x => { const k = (x.mediaType === "komik" ? "k:" : "") + String(x.title || "").toLowerCase().replace(/[^a-z0-9]/g, ""); if (!k || k === "k:" || seen.has(k)) return false; seen.add(k); return true; });
       }
       const fn = { trending: () => al.trending(p), ongoing: () => al.ongoing(p), recommendation: () => al.recommendations(p), genre: async () => { for (const g of [value, `${value}/`]) { const r = await al.byGenre(g, p); if (toArray(r).length) return r; } return []; } }[kind];
       if (!fn) throw new Error("Jenis daftar tidak dikenal");
@@ -900,6 +1038,15 @@ app.get("/api/detail", wrap(req => {
   if (key.startsWith("toku-")) return tokuDetail(key.slice(5)); // cache sendiri (hasil kosong tidak disimpan)
   return cached(`detail:${key}`, 3 * 60e3, async () => {
     if (key.startsWith("nanime-")) return nanimeDetail(key.slice(7));
+    if (key.startsWith("piupiu-")) return piuDetail(key.slice(7));
+    if (key.startsWith("otaku-")) return otakuDetail(key.slice(6));
+    if (key.startsWith("upc-")) {
+      const id = Number(key.slice(4));
+      const j = await jsonFetch("https://graphql.anilist.co", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ query: ALQ.replace("Page(page:$p,perPage:24){media(", "Page(page:1,perPage:1){media(id:" + id + ",").replace("($p:Int)", "").replace("status:NOT_YET_RELEASED,", ""), variables: {} }) });
+      const m = j.data?.Page?.media?.[0];
+      if (!m) throw new Error("Anime upcoming tidak ditemukan");
+      return { series: normUpc(m), episodes: [] };
+    }
     if (key.startsWith("toku-")) return tokuDetail(key.slice(5));
     try {
       const d = await al.detail(key);
@@ -1079,8 +1226,13 @@ app.get("/api/video", async (req, res) => {
 // =====================================================================
 const DATA_DIR = path.join(root, "data");
 const STORE_FILE = path.join(DATA_DIR, "store.json");
-let db = { users: {}, comments: [], chat: [] };
-try { db = { users: {}, comments: [], chat: [], ...JSON.parse(fs.readFileSync(STORE_FILE, "utf8")) }; } catch {}
+let db = { users: {}, comments: [], chat: [], notices: [], stories: [] };
+try { db = { users: {}, comments: [], chat: [], notices: [], stories: [], ...JSON.parse(fs.readFileSync(STORE_FILE, "utf8")) }; } catch {}
+if (!Array.isArray(db.notices)) db.notices = [];
+// DB dibuat otomatis saat server pertama kali jalan (tidak perlu setup apa pun)
+try { fs.mkdirSync(DATA_DIR, { recursive: true }); if (!fs.existsSync(STORE_FILE)) { fs.writeFileSync(STORE_FILE, JSON.stringify(db)); console.log("DB baru dibuat:", STORE_FILE); } } catch (e) { console.warn("Gagal membuat DB:", e.message); }
+const flushDb = () => { try { fs.mkdirSync(DATA_DIR, { recursive: true }); const tmp = STORE_FILE + ".tmp"; fs.writeFileSync(tmp, JSON.stringify(db)); fs.renameSync(tmp, STORE_FILE); } catch (e) { console.warn("Gagal menyimpan data:", e.message); } };
+for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => { flushDb(); process.exit(0); });
 let saveT = null;
 const saveDb = () => {
   clearTimeout(saveT);
@@ -1123,6 +1275,7 @@ function owner(id, b) {
   if (u.keyHash) { if (!k || sha(k) !== u.keyHash) throw bad("Profil ini dimiliki perangkat lain", 403); }
   else if (k.length >= 16) u.keyHash = sha(k);
 }
+const RESERVED_HANDLES = ["admin", "owner", "root", "support", "renanime", "moderator", "system", "official"];
 const handleOf = (base, selfId) => {
   let h = String(base || "user").toLowerCase().normalize("NFKD").replace(/[^a-z0-9_.]/g, "").slice(0, 20) || "user";
   if (h.length < 3) h += "user";
@@ -1152,9 +1305,15 @@ function stats() {
   statCache = { at: Date.now(), map };
   return map;
 }
-const levelOf = xp => 1 + Math.floor(Math.sqrt(xp / 12));
-const xpAt = lv => 12 * (lv - 1) ** 2; // XP minimum untuk mencapai level lv
+// kurva level landai: Lv 100 = ~12,8rb XP, Lv 500 = ~164rb XP (bukan miliaran)
+const xpAt = lv => { const n = Math.max(0, lv - 1); return 80 * n + Math.floor(n * n / 2); }; // XP minimum untuk mencapai level lv
+const levelOf = xp => { xp = Math.max(0, Number(xp) || 0); let lv = Math.max(1, 1 + Math.floor(Math.sqrt(6400 + 2 * xp) - 80)); while (xpAt(lv + 1) <= xp) lv++; while (lv > 1 && xpAt(lv) > xp) lv--; return lv; };
 const progOfXp = xp => { const lv = levelOf(xp), a = xpAt(lv), b = xpAt(lv + 1); return { level: lv, from: a, to: b, pct: Math.max(0, Math.min(100, Math.round((xp - a) / (b - a) * 100))) }; };
+const PREMIUM = { 9: { name: "Kitsune Neon", price: 500 }, 10: { name: "Kitsune Emas", price: 500 }, 11: { name: "Kitsune Api", price: 500 }, 12: { name: "Kitsune Bulan", price: 500 }, 13: { name: "Sakura Hanami", price: 400 }, 14: { name: "Sakura Fubuki", price: 400 }, 15: { name: "Sakura Ranting", price: 400 }, 16: { name: "Natal Santa", price: 0, event: "natal" }, 17: { name: "Natal Rusa", price: 0, event: "natal" } };
+// event musiman: border event gratis diklaim selama periode berlangsung (WIB), tetap milik pemain setelahnya
+const EVENTS = { natal: { name: "Event Natal", from: "12-01", to: "01-07", endText: "7 Januari" } };
+const eventOn = k => { const e = EVENTS[k]; if (!e) return false; const md = wibDay().slice(5); return e.from <= e.to ? md >= e.from && md <= e.to : md >= e.from || md <= e.to; };
+const eventsNow = () => Object.fromEntries(Object.entries(EVENTS).map(([k, e]) => [k, { name: e.name, active: eventOn(k), endText: e.endText }])); // border premium dibeli dengan koin
 const BORDER_MIN = [1, 5, 8, 12, 18, 25, 32, 40, 45]; // 0 tanpa, 1 Sakura, 2 Torii, 3 Raijin, 4 Oni, 5 Kitsune, 6 Tsuki, 7 Celestial
 const tierOf = lv => lv >= 40 ? 4 : lv >= 25 ? 3 : lv >= 12 ? 2 : lv >= 5 ? 1 : 0; // 0 Dasar, 1 Sakura, 2 Petir, 3 Kitsune, 4 Naga Langit
 const titleOf = lv => lv >= 40 ? "Legenda Nonton" : lv >= 25 ? "Series Master" : lv >= 12 ? "Otaku Sejati" : lv >= 5 ? "Penonton Setia" : "Penonton Baru";
@@ -1182,12 +1341,24 @@ app.post("/api/profile", send(req => {
   let bd = old.bd;
   if (b.bd !== undefined) {
     const f = Math.trunc(Number(b.bd));
-    if (!Number.isFinite(f) || f < -1 || f > 8) throw bad("Border tidak valid");
+    if (!Number.isFinite(f) || f < -1 || f > 17) throw bad("Border tidak valid");
     const lvl = levelOf(stats().get(id)?.xp || 0);
-    if (f > 0 && !isOwner(old) && lvl < BORDER_MIN[f]) throw bad("Border ini belum terbuka di levelmu", 403);
+    if (f >= 9) { if (!isOwner(old) && !(old.owned || []).includes(f)) throw bad("Border ini belum kamu beli", 403); }
+    else if (f > 0 && !isOwner(old) && lvl < BORDER_MIN[f]) throw bad("Border ini belum terbuka di levelmu", 403);
     bd = f < 0 ? undefined : f;
   }
-  db.users[id] = { ...old, fx, bd, id, name, bio, avatar, handle: old.handle || handleOf(name, id), keyHash: old.keyHash || (k.length >= 16 ? sha(k) : undefined), joined: old.joined || Date.now(), updated: Date.now() };
+  const histPublic = b.histPublic !== undefined ? !!b.histPublic : old.histPublic;
+  let handle = old.handle || handleOf(name, id);
+  if (b.handle !== undefined && b.handle !== null && String(b.handle).trim() !== "") {
+    const h = String(b.handle).trim().replace(/^@/, "").toLowerCase();
+    if (h !== String(handle).toLowerCase()) {
+      if (!/^[a-z0-9_.]{3,20}$/.test(h) || /^[._]|[._]$|\.\./.test(h)) throw bad("Username 3-20 karakter: huruf kecil, angka, titik, atau garis bawah (tidak diawali/diakhiri titik)");
+      if (RESERVED_HANDLES.includes(h) && !isOwner(old)) throw bad("Username ini dicadangkan");
+      if (Object.values(db.users).some(x => x.id !== id && String(x.handle).toLowerCase() === h)) throw bad("Username sudah dipakai orang lain");
+      handle = h;
+    }
+  }
+  db.users[id] = { ...old, fx, bd, histPublic, id, name, bio, avatar, handle, keyHash: old.keyHash || (k.length >= 16 ? sha(k) : undefined), joined: old.joined || Date.now(), updated: Date.now() };
   statCache.at = 0; saveDb();
   return pubUser(db.users[id]);
 }));
@@ -1196,8 +1367,8 @@ app.post("/api/profile", send(req => {
 app.post("/api/profile/lists", send(req => {
   const b = req.body || {}, id = String(b.id || "");
   if (!db.users[id]) throw bad("Atur profil dulu", 403);
-  throttle(`lists:${id}`, 2500);
   owner(id, b);
+  if (!b.clear) throttle(`lists:${id}`, 2500); // hapus riwayat tidak boleh kena batas kecepatan
   db.users[id].favs = cleanItems(b.favs, 60);
   db.users[id].hist = cleanItems(b.hist, 30);
   statCache.at = 0; saveDb();
@@ -1209,7 +1380,7 @@ app.get("/api/profile", send(req => {
   const u = db.users[id];
   if (!u) throw bad("Profil tidak ditemukan", 404);
   const st = stats().get(id) || { comments: 0, xp: 0, rank: 0 }, level = levelOf(st.xp);
-  return { ...pubUser(u), comments: st.comments, reads: st.reads || 0, xp: st.xp, ...(u.google ? { prog: progOfXp(st.xp) } : {}), level, title: titleOf(level), rank: st.rank, top: st.xp > 0 && st.rank <= 3 ? st.rank : 0, favs: u.favs || [], hist: u.hist || [], tier: tierOf(level), recent: db.comments.filter(c => c.uid === id).sort((a, b) => b.at - a.at).slice(0, 30).map(c => ({ id: c.id, text: c.text, at: c.at, likes: c.likes.length, key: c.key })), likes: db.comments.reduce((n, c) => n + (c.uid === id ? c.likes.length : 0), 0) };
+  return { ...pubUser(u), comments: st.comments, reads: st.reads || 0, xp: st.xp, ...(u.google ? { prog: progOfXp(st.xp) } : {}), level, title: titleOf(level), rank: st.rank, top: st.xp > 0 && st.rank <= 3 ? st.rank : 0, favs: u.favs || [], hist: u.histPublic ? (u.hist || []) : [], histPublic: !!u.histPublic, tier: tierOf(level), recent: db.comments.filter(c => c.uid === id).sort((a, b) => b.at - a.at).slice(0, 30).map(c => ({ id: c.id, text: c.text, at: c.at, likes: c.likes.length, key: c.key })), likes: db.comments.reduce((n, c) => n + (c.uid === id ? c.likes.length : 0), 0) };
 }));
 
 // ---- stiker (cari, lihat isi pack, unduh ZIP) ----
@@ -1221,6 +1392,11 @@ const noteHosts = urls => {
   if (ch) saveDb();
 };
 const stickerHostOk = h => /(^|\.)(sticker\.ly|pstatic\.net)$/i.test(h) || (db.stkHosts || []).includes(h);
+const cleanSticker = v => {
+  if (!v) return "";
+  try { const x = new URL(String(v)); if (x.protocol !== "https:" || PRIVATE_HOST.test(x.hostname) || !imgExt.test(x.pathname + x.search) || !stickerHostOk(x.hostname) || String(v).length > 600) throw 0; return x.href; }
+  catch { throw bad("Stiker tidak valid. Buka dulu packnya di halaman Stiker"); }
+};
 app.get("/api/stickers/search", wrap(req => {
   const q = clean(req.query.q, 60); if (q.length < 2) throw new Error("Ketik minimal 2 huruf");
   return cached(`stk:s:${q.toLowerCase()}`, 10 * 60e3, async () => { const r = await st.searchStickerPack(q); noteHosts(r.map(x => x.thumb).filter(Boolean)); return r; });
@@ -1242,24 +1418,35 @@ app.get("/api/stickers/zip", async (req, res) => {
 });
 
 // ---- chat publik (polling) ----
+// hapus pesan chat publik: milik sendiri, atau oleh admin
+app.post("/api/chat/delete", send(req => {
+  const b = req.body || {}, uid = String(b.uid || ""), id = String(b.id || "");
+  needGoogle(uid, "menghapus pesan"); owner(uid, b);
+  const m = db.chat.find(x => x.id === id);
+  if (!m) throw bad("Pesan tidak ditemukan", 404);
+  if (m.uid !== uid && !db.users[uid].admin) throw bad("Hanya bisa menghapus pesanmu sendiri", 403);
+  db.chat = db.chat.filter(x => x !== m);
+  db.chat.forEach(x => { if (x.re?.id === id) x.re = { ...x.re, text: "Pesan dihapus" }; });
+  db.chatGone = [...(db.chatGone || []), id].slice(-200);
+  saveDb();
+  return { ok: true };
+}));
 app.get("/api/chat", send(req => {
   const after = Number(req.query.after) || 0;
-  const items = db.chat.filter(m => m.at > after).slice(-80).map(m => ({ id: m.id, at: m.at, text: m.text, sticker: m.sticker || "", user: pubUser(db.users[m.uid]) }));
-  return { items, now: Date.now() };
+  const items = db.chat.filter(m => m.at > after).slice(-80).map(m => ({ id: m.id, at: m.at, text: m.text, re: m.re, sticker: m.sticker || "", code: m.code || "", codeLeft: m.code ? codeLeft((db.codes || {})[m.code]) : 0, user: pubUser(db.users[m.uid]) }));
+  return { items, gone: db.chatGone || [], now: Date.now() };
 }));
 app.post("/api/chat", send(req => {
   const b = req.body || {}, uid = String(b.uid || ""), text = clean(b.text, 300);
   needGoogle(uid, "chat");
   owner(uid, b);
-  let sticker = "";
-  if (b.sticker) {
-    try { const x = new URL(String(b.sticker)); if (x.protocol !== "https:" || PRIVATE_HOST.test(x.hostname) || !imgExt.test(x.pathname + x.search) || !stickerHostOk(x.hostname) || String(b.sticker).length > 600) throw 0; sticker = x.href; }
-    catch { throw bad("Stiker tidak valid. Buka dulu packnya di halaman Stiker"); }
-  }
+  const sticker = cleanSticker(b.sticker);
   if (!text && !sticker) throw bad("Pesan tidak boleh kosong");
   throttle(`chat:${uid}`, 1200); throttle(`chatip:${req.ip}`, 500);
   let at = Date.now(); const last = db.chat[db.chat.length - 1]; if (last && at <= last.at) at = last.at + 1;
-  const m = { id: crypto.randomUUID(), uid, text, sticker, at };
+  const src = b.replyTo && db.chat.find(x => x.id === String(b.replyTo));
+  const re = src ? { id: src.id, name: db.users[src.uid]?.name || "Pengguna", text: src.text.slice(0, 80) || "Stiker" } : undefined;
+  const m = { id: crypto.randomUUID(), uid, text, sticker, at, re };
   db.chat.push(m);
   if (db.chat.length > 300) db.chat.splice(0, db.chat.length - 300);
   saveDb();
@@ -1356,6 +1543,33 @@ app.post("/api/auth/logout", send(req => {
   return { ok: true };
 }));
 
+// ---- AFINITAS (ala Mobile Legends): kedekatan antar teman, hanya akun Google ----
+const AF = ["Kenalan", "Akrab", "Dekat", "Sahabat", "Sahabat Sejati", "Belahan Jiwa", "Tak Terpisahkan", "Legenda"];
+const AF_OLD = [0, 100, 300, 700, 1500, 3000, 6000, 12000]; // ambang poin lama, hanya untuk migrasi data lama
+const AF_REL_LV = 3;    // hubungan bisa diajukan mulai level ini
+const REL = { sahabat: { n: "Sahabat", e: "🤝" }, kekasih: { n: "Kekasih", e: "💞" }, saudara: { n: "Saudara", e: "🧡" }, partner: { n: "Partner Nonton", e: "🍿" } };
+const wibDay = (t = Date.now()) => new Date(t + 7 * 3600e3).toISOString().slice(0, 10);
+// Tanpa poin: jenjang afinitas naik langsung lewat ajakan yang harus di-ACC lawan
+const afLvOf = r => {
+  if (!r) return 1;
+  if (Number.isInteger(r.lv)) return Math.max(1, Math.min(AF.length, r.lv));
+  let i = 0; for (let k = 1; k < AF_OLD.length; k++) if ((r.pts || 0) >= AF_OLD[k]) i = k; return i + 1;
+};
+const afKey = (a, b) => [a, b].sort().join("|");
+const afRec = key => { db.afin = db.afin || {}; const r = db.afin[key] || (db.afin[key] = { lv: 1, rel: "", pending: null, up: null }); r.lv = afLvOf(r); delete r.pts; delete r.dayPts; delete r.day; delete r.streak; delete r.lastDay; return r; };
+function afSummary(uid, other) {
+  const r = (db.afin || {})[afKey(uid, other)] || {}, lv = afLvOf(r);
+  const up = r.up && r.up.lv > lv && AF[r.up.lv - 1] ? { lv: r.up.lv, name: AF[r.up.lv - 1], mine: r.up.by === uid } : null;
+  return { lv, name: AF[lv - 1], max: lv >= AF.length, next: lv < AF.length ? AF[lv] : "", up, rel: r.rel || "", relName: REL[r.rel]?.n || "", relE: REL[r.rel]?.e || "", canRel: lv >= AF_REL_LV,
+    pending: r.pending && REL[r.pending.type] ? { type: r.pending.type, name: REL[r.pending.type].n, e: REL[r.pending.type].e, mine: r.pending.by === uid } : null };
+}
+const hasKekasih = (id, exceptKey) => Object.entries(db.afin || {}).some(([k, r]) => r.rel === "kekasih" && k !== exceptKey && k.split("|").includes(id));
+const dmSys = (key, from, text) => { db.dms[key] = [...(db.dms[key] || []), { from, text, sticker: "", gift: true, at: Date.now() }].slice(-200); };
+
+// ---- STORY teks (24 jam), terlihat oleh pembuat & temannya ----
+const STORY_TTL = 24 * 3600e3, STORY_BG = 8, STORY_MAX = 10, STORY_LEN = 60; // dipakai sebagai "note": satu per pengguna
+const liveStories = () => { const t = Date.now(); db.stories = (db.stories || []).filter(s => t - s.at < STORY_TTL && db.users[s.uid]); return db.stories; };
+
 // ---- teman & DM (wajib login Google) ----
 app.post("/api/social/:act", send(req => {
   const b = req.body || {}, uid = String(b.uid || "");
@@ -1363,7 +1577,43 @@ app.post("/api/social/:act", send(req => {
   db.friends = db.friends || {}; db.freq = db.freq || {}; db.dms = db.dms || {};
   const list = (o, k) => o[k] || [], drop = (o, k, v) => { o[k] = list(o, k).filter(x => x !== v); };
   const act = req.params.act;
-  if (act === "state") return { friends: list(db.friends, uid).map(i => pubUser(db.users[i])), requests: list(db.freq, uid).map(i => pubUser(db.users[i])) };
+  const dmInfo = i => {
+    const arr = list(db.dms, [uid, i].sort().join("|")), m = arr.at(-1), seen = (db.dmseen || {})[uid + ">" + i] || 0;
+    return { last: m ? { text: m.sticker ? "Stiker" : m.text, mine: m.from === uid, at: m.at, sys: !!m.gift } : null, unread: arr.filter(x => x.from === i && x.at > seen).length };
+  };
+  if (act === "state") {
+    const friends = list(db.friends, uid).filter(i => db.users[i]).map(i => ({ ...pubUser(db.users[i]), af: afSummary(uid, i), ...dmInfo(i) })).sort((a, b) => (b.last?.at || 0) - (a.last?.at || 0));
+    return { friends, requests: list(db.freq, uid).filter(i => db.users[i]).map(i => pubUser(db.users[i])), unread: friends.reduce((n, f) => n + f.unread, 0) };
+  }
+  if (act === "stories") {
+    const ids = [uid, ...list(db.friends, uid)].filter(i => db.users[i]), all = liveStories().filter(s => ids.includes(s.uid)).sort((a, b) => a.at - b.at);
+    const groups = ids.map(id => {
+      const items = all.filter(s => s.uid === id); if (!items.length && id !== uid) return null;
+      const mine = id === uid;
+      return { user: pubUser(db.users[id]), me: mine, latest: items.at(-1)?.at || 0, unseen: items.some(s => !mine && !(s.v || []).includes(uid)),
+        items: items.map(s => ({ id: s.id, text: s.text, bg: s.bg, at: s.at, seen: mine || (s.v || []).includes(uid), ...(mine ? { views: (s.v || []).length, viewers: (s.v || []).slice(-30).filter(v => db.users[v]).map(v => pubUser(db.users[v])) } : {}) })) };
+    }).filter(Boolean).sort((a, b) => (b.me - a.me) || (b.unseen - a.unseen) || (b.latest - a.latest));
+    return { groups };
+  }
+  if (act === "storyadd") {
+    const text = clean(b.text, STORY_LEN); if (text.length < 1) throw bad("Tulis sesuatu dulu");
+    throttle(`story:${uid}`, 2500);
+    db.stories = liveStories().filter(s => s.uid !== uid); // note baru menggantikan yang lama
+    const bg = Math.max(0, Math.min(STORY_BG - 1, Math.trunc(Number(b.bg)) || 0));
+    db.stories.push({ id: crypto.randomBytes(6).toString("hex"), uid, text, bg, at: Date.now(), v: [] });
+    saveDb(); return { ok: true };
+  }
+  if (act === "storydel") {
+    const id = String(b.id || ""), st = liveStories().find(s => s.id === id);
+    if (!st || st.uid !== uid) throw bad("Story tidak ditemukan", 404);
+    db.stories = db.stories.filter(s => s.id !== id); saveDb(); return { ok: true };
+  }
+  if (act === "storyview") {
+    const st = liveStories().find(s => s.id === String(b.id || ""));
+    if (!st || st.uid === uid || !(list(db.friends, uid).includes(st.uid))) return { ok: true };
+    st.v = st.v || []; if (!st.v.includes(uid)) { st.v.push(uid); if (st.v.length > 300) st.v.shift(); saveDb(); }
+    return { ok: true };
+  }
   const handle = clean(b.handle, 40).replace(/^@/, "").toLowerCase();
   const to = handle ? Object.values(db.users).find(u => u.google && String(u.handle).toLowerCase() === handle)?.id : String(b.to || "");
   if (!to || to === uid || !db.users[to]?.google) throw bad("Pengguna tidak ditemukan", 404);
@@ -1379,17 +1629,134 @@ app.post("/api/social/:act", send(req => {
     if (!list(db.freq, uid).includes(to)) throw bad("Permintaan tidak ada");
     befriend();
   } else if (act === "reject") drop(db.freq, uid, to);
-  else if (act === "remove") { drop(db.friends, uid, to); drop(db.friends, to, uid); }
+  else if (act === "remove") { drop(db.friends, uid, to); drop(db.friends, to, uid); if (db.afin) delete db.afin[key]; }
+  else if (act === "msgdel") {
+    const at = Number(b.at), before = list(db.dms, key), after = before.filter(m => !(m.from === uid && m.at === at && !m.gift));
+    if (after.length === before.length) throw bad("Pesan tidak ditemukan", 404);
+    db.dms[key] = after; out = { ok: true };
+  }
   else if (act === "messages" || act === "send") {
     if (!friend) throw bad("Hanya bisa chat dengan teman", 403);
     if (act === "send") {
-      const text = clean(b.text, 500); if (!text) throw bad("Pesan kosong");
+      const text = clean(b.text, 500), sticker = cleanSticker(b.sticker); if (!text && !sticker) throw bad("Pesan kosong");
       throttle(`dm:${uid}`, 600);
-      db.dms[key] = [...list(db.dms, key), { from: uid, text, at: Date.now() }].slice(-200);
-    } else return { user: pubUser(db.users[to]), items: list(db.dms, key) };
+      db.dms[key] = [...list(db.dms, key), { from: uid, text, sticker, at: Date.now() }].slice(-200);
+      out = { ok: true, af: afSummary(uid, to) };
+    } else { (db.dmseen = db.dmseen || {})[uid + ">" + to] = Date.now(); return { user: pubUser(db.users[to]), items: list(db.dms, key), peerSeen: (db.dmseen || {})[to + ">" + uid] || 0, af: afSummary(uid, to) }; }
+  } else if (["afinity", "aflv", "aflyes", "aflno", "rel", "relyes", "relno", "relend"].includes(act)) {
+    if (!friend) throw bad("Hanya untuk teman", 403);
+    const r = afRec(key), cur = afLvOf(r);
+    if (act === "afinity") {
+      return { af: afSummary(uid, to), levels: AF.map((n, i) => ({ lv: i + 1, name: n })), rels: Object.entries(REL).map(([id, v]) => ({ id, ...v })), relLv: AF_REL_LV };
+    }
+    if (act === "aflv") {
+      const want = Math.trunc(Number(b.lv));
+      if (!(want >= 2 && want <= AF.length)) throw bad("Jenjang tidak valid");
+      if (want <= cur) throw bad("Pilih jenjang yang lebih tinggi dari sekarang");
+      if (r.up && r.up.lv > cur) throw bad("Masih ada ajakan afinitas yang menunggu");
+      r.up = { lv: want, by: uid, at: Date.now() };
+      dmSys(key, uid, `💗 Mengajak afinitas naik ke Lv.${want} ${AF[want - 1]}. Buka Afinitas untuk menjawab`);
+      out = { ok: true, af: afSummary(uid, to) };
+    } else if (act === "aflyes") {
+      if (!r.up || r.up.by === uid || r.up.lv <= cur) throw bad("Tidak ada ajakan afinitas untukmu");
+      r.lv = r.up.lv; r.up = null;
+      dmSys(key, uid, `💖 Afinitas kalian sekarang Lv.${r.lv} ${AF[r.lv - 1]}!`);
+      out = { ok: true, af: afSummary(uid, to) };
+    } else if (act === "aflno") {
+      if (!r.up) throw bad("Tidak ada ajakan afinitas");
+      r.up = null; out = { ok: true, af: afSummary(uid, to) };
+    } else if (act === "rel") {
+      const type = String(b.type || ""); if (!REL[type]) throw bad("Jenis hubungan tidak dikenal");
+      if (cur < AF_REL_LV) throw bad(`Butuh afinitas Lv.${AF_REL_LV} (${AF[AF_REL_LV - 1]}) dulu`);
+      if (r.rel) throw bad("Akhiri hubungan sekarang dulu");
+      if (r.pending) throw bad("Masih ada ajakan yang menunggu");
+      if (type === "kekasih" && (hasKekasih(uid, key) || hasKekasih(to, key))) throw bad("Salah satu dari kalian sudah punya Kekasih");
+      r.pending = { type, by: uid, at: Date.now() };
+      dmSys(key, uid, `${REL[type].e} Mengajak jadi ${REL[type].n}. Buka Afinitas untuk menjawab`);
+      out = { ok: true, af: afSummary(uid, to) };
+    } else if (act === "relyes") {
+      if (!r.pending || r.pending.by === uid) throw bad("Tidak ada ajakan untukmu");
+      const type = r.pending.type;
+      if (type === "kekasih" && (hasKekasih(uid, key) || hasKekasih(to, key))) throw bad("Salah satu dari kalian sudah punya Kekasih");
+      r.rel = type; r.relAt = Date.now(); r.pending = null;
+      dmSys(key, uid, `${REL[type].e} Sekarang kalian ${REL[type].n}!`);
+      out = { ok: true, af: afSummary(uid, to) };
+    } else if (act === "relno") {
+      if (!r.pending) throw bad("Tidak ada ajakan");
+      r.pending = null; out = { ok: true, af: afSummary(uid, to) };
+    } else if (act === "relend") {
+      if (!r.rel) throw bad("Belum ada hubungan");
+      r.rel = ""; r.relAt = 0; out = { ok: true, af: afSummary(uid, to) };
+    }
   } else throw bad("Aksi tidak dikenal", 404);
   saveDb();
   return out;
+}));
+
+
+
+
+// ---- koin, toko border, kode redeem ----
+const needOwnerAcc = b => { const uid = needAdmin(b); if (!isOwner(db.users[uid])) throw bad("Hanya owner", 403); return uid; };
+app.get("/api/shop", send(() => ({ shop: PREMIUM, events: eventsNow() })));
+const walletOf = u => ({ coins: u.coins || 0, owned: u.owned || [], shop: PREMIUM, events: eventsNow() });
+app.post("/api/wallet", send(req => {
+  const uid = String(req.body?.uid || ""); needGoogle(uid, "memakai koin"); owner(uid, req.body);
+  return walletOf(db.users[uid]);
+}));
+app.post("/api/shop/buy", send(req => {
+  const b = req.body || {}, uid = String(b.uid || ""), id = Math.trunc(Number(b.id)), it = PREMIUM[id];
+  needGoogle(uid, "membeli border"); owner(uid, b);
+  if (!it) throw bad("Border tidak ada", 404);
+  throttle(`buy:${uid}`, 800);
+  const u = db.users[uid]; u.owned = u.owned || [];
+  if (u.owned.includes(id)) throw bad("Border ini sudah kamu punya");
+  if (it.event && !eventOn(it.event)) throw bad("Event sudah berakhir, border ini tidak bisa diklaim lagi");
+  if ((u.coins || 0) < it.price) throw bad(`Koin kurang. Butuh ${it.price}, kamu punya ${u.coins || 0}`);
+  u.coins -= it.price; u.owned.push(id); saveDb();
+  return walletOf(u);
+}));
+const codeLeft = c => c ? Math.max(0, c.max - c.used.length) : 0;
+app.post("/api/redeem", send(req => {
+  const b = req.body || {}, uid = String(b.uid || ""), code = clean(b.code, 40).toUpperCase().replace(/\s+/g, "");
+  needGoogle(uid, "menukar kode"); owner(uid, b);
+  throttle(`rd:${uid}`, 1500);
+  const c = (db.codes || {})[code];
+  if (!c) throw bad("Kode tidak valid", 404);
+  if (c.used.includes(uid)) throw bad("Kamu sudah memakai kode ini");
+  if (codeLeft(c) <= 0) throw bad("Kode sudah habis dipakai");
+  c.used.push(uid); const u = db.users[uid]; u.coins = (u.coins || 0) + c.coins; saveDb();
+  return { gained: c.coins, ...walletOf(u), left: codeLeft(c) };
+}));
+app.post("/api/admin/code", send(req => {
+  const uid = needOwnerAcc(req.body), b = req.body; db.codes = db.codes || {};
+  const act = b.act || "list";
+  if (act === "create") {
+    const coins = Math.trunc(Number(b.coins)), max = Math.trunc(Number(b.max));
+    if (!(coins >= 1 && coins <= 1e6)) throw bad("Koin 1 sampai 1.000.000");
+    if (!(max >= 1 && max <= 1e5)) throw bad("Jumlah orang 1 sampai 100.000");
+    let code = clean(b.code, 24).toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+    if (!code) code = "RENA-" + crypto.randomBytes(3).toString("hex").toUpperCase();
+    if (db.codes[code]) throw bad("Kode itu sudah ada");
+    db.codes[code] = { code, coins, max, used: [], at: Date.now(), by: uid };
+    if (b.announce) {
+      let at = Date.now(); const last = db.chat[db.chat.length - 1]; if (last && at <= last.at) at = last.at + 1;
+      db.chat.push({ id: crypto.randomUUID(), uid, text: `Kode redeem ${coins} koin untuk ${max} orang tercepat!`, sticker: "", code, at });
+      if (db.chat.length > 300) db.chat.splice(0, db.chat.length - 300);
+    }
+    saveDb();
+  } else if (act === "delete") { delete db.codes[String(b.code || "")]; saveDb(); }
+  return Object.values(db.codes).sort((a, c) => c.at - a.at).slice(0, 50).map(c => ({ code: c.code, coins: c.coins, max: c.max, used: c.used.length, at: c.at }));
+}));
+app.post("/api/admin/coins", send(req => {
+  const me = needOwnerAcc(req.body), b = req.body, h = clean(b.handle, 30).replace(/^@/, "").toLowerCase();
+  // target: id pengguna, atau @handle, atau kosong = akun owner sendiri
+  const t = b.target ? db.users[String(b.target)] : h ? Object.values(db.users).find(u => u.google && (u.handle || "").toLowerCase() === h) : db.users[me];
+  if (!t?.google) throw bad("Pengguna tidak ditemukan", 404);
+  const n = Math.trunc(Number(b.amount));
+  if (!Number.isFinite(n) || !n || Math.abs(n) > 1e7) throw bad("Jumlah koin tidak valid");
+  t.coins = Math.max(0, (t.coins || 0) + n); saveDb();
+  return { coins: t.coins, name: t.name };
 }));
 
 // ---- XP baca & leaderboard (khusus akun Google) ----
@@ -1459,7 +1826,7 @@ app.post("/api/admin/users", send(req => {
   needAdmin(req.body);
   const q = clean(req.body.q, 40).toLowerCase(), m = stats();
   return [...m.values()].map(r => ({ u: db.users[r.id], r })).filter(({ u }) => !req.body.banned || u.banned).filter(({ u }) => !q || u.name.toLowerCase().includes(q) || (u.handle || "").includes(q))
-    .slice(0, 60).map(({ u, r }) => ({ id: u.id, name: u.name, handle: u.handle || "", rank: r.rank, xp: r.xp, level: levelOf(r.xp), bonus: u.bonusXp || 0, reads: r.reads || 0, comments: r.comments, admin: !!u.admin, verified: !!u.verified, owner: isOwner(u), banned: !!u.banned, banReason: u.banned?.reason || "", bannedAt: u.banned?.at || 0, locked: !!(u.root || (u.admin && !u.owner)) }));
+    .slice(0, 60).map(({ u, r }) => ({ id: u.id, name: u.name, handle: u.handle || "", rank: r.rank, xp: r.xp, level: levelOf(r.xp), bonus: u.bonusXp || 0, coins: u.coins || 0, reads: r.reads || 0, comments: r.comments, admin: !!u.admin, verified: !!u.verified, owner: isOwner(u), banned: !!u.banned, banReason: u.banned?.reason || "", bannedAt: u.banned?.at || 0, locked: !!(u.root || (u.admin && !u.owner)) }));
 }));
 // centang verified & owner (hanya owner).
 app.post("/api/admin/role", send(req => {
@@ -1493,7 +1860,7 @@ app.post("/api/admin/xp", send(req => {
   let want;
   if (b.mode === "add") want = cur + v;
   else if (b.mode === "setxp") want = v;
-  else if (b.mode === "setlevel") { if (v < 1 || v > 100000) throw bad("Level 1 sampai 100000"); want = xpAt(v); }
+  else if (b.mode === "setlevel") { if (v < 1 || v > 1000) throw bad("Level 1 sampai 1000"); want = xpAt(v); }
   else if (b.mode === "reset") want = cur - base;
   else if (b.mode === "resetxp" || b.mode === "resetlevel") want = xpAt(1); // level diturunkan dari XP, jadi level 1 = XP 0
   else throw bad("Mode tidak dikenal");
@@ -1503,6 +1870,176 @@ app.post("/api/admin/xp", send(req => {
   statCache.at = 0; saveDb();
   const st = stats().get(t.id);
   return { xp: st.xp, level: levelOf(st.xp), rank: st.rank, bonus: t.bonusXp };
+}));
+
+// =====================================================================
+//  DATABASE OTOMATIS: backup berkala + unduh/pulihkan dari panel admin
+// =====================================================================
+const BACKUP_DIR = path.join(DATA_DIR, "backups");
+const BACKUP_KEEP = Math.max(3, parseInt(process.env.DB_BACKUP_KEEP) || 14);
+const BACKUP_RE = /^store-\d{8}-\d{6}(-[a-z]+)?\.json$/;
+const stamp = (d = new Date()) => d.toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
+let lastBackupSig = "";
+function makeBackup(tag = "", force = false) {
+  try {
+    const body = JSON.stringify(db), sig = crypto.createHash("md5").update(body).digest("hex");
+    if (!force && sig === lastBackupSig) return null;
+    fs.mkdirSync(BACKUP_DIR, { recursive: true });
+    const name = `store-${stamp()}${tag ? "-" + tag : ""}.json`;
+    fs.writeFileSync(path.join(BACKUP_DIR, name), body);
+    lastBackupSig = sig;
+    const all = fs.readdirSync(BACKUP_DIR).filter(f => BACKUP_RE.test(f)).sort();
+    for (const f of all.slice(0, Math.max(0, all.length - BACKUP_KEEP))) fs.rmSync(path.join(BACKUP_DIR, f), { force: true });
+    return name;
+  } catch (e) { console.warn("Gagal backup DB:", e.message); return null; }
+}
+const listBackups = () => {
+  try { return fs.readdirSync(BACKUP_DIR).filter(f => BACKUP_RE.test(f)).sort().reverse().map(f => { const st = fs.statSync(path.join(BACKUP_DIR, f)); return { name: f, size: st.size, at: st.mtimeMs }; }); }
+  catch { return []; }
+};
+setTimeout(() => makeBackup(), 5000).unref?.();
+setInterval(() => makeBackup(), 6 * 3600e3).unref?.(); // otomatis tiap 6 jam bila ada perubahan
+
+app.post("/api/admin/db/info", send(req => {
+  needAdmin(req.body);
+  let size = 0, saved = 0; try { const st = fs.statSync(STORE_FILE); size = st.size; saved = st.mtimeMs; } catch {}
+  return { size, saved, users: Object.keys(db.users).length, comments: db.comments.length, chat: db.chat.length, notices: db.notices.length, backups: listBackups(), keep: BACKUP_KEEP };
+}));
+// unduh DB (file .json). Tanpa "name" = kondisi terbaru; dengan "name" = salah satu backup.
+app.post("/api/admin/db/download", (req, res) => {
+  try {
+    needAdmin(req.body);
+    const name = String(req.body?.name || "");
+    let body, fname;
+    if (name) {
+      if (!BACKUP_RE.test(name)) throw bad("Nama backup tidak valid", 400);
+      body = fs.readFileSync(path.join(BACKUP_DIR, name)); fname = "renanime-" + name;
+    } else { body = JSON.stringify(db); fname = `renanime-db-${stamp()}.json`; }
+    res.set({ "Content-Type": "application/json; charset=utf-8", "Content-Disposition": `attachment; filename="${fname}"`, "Cache-Control": "no-store", "Access-Control-Expose-Headers": "Content-Disposition" }).send(body);
+  } catch (e) { res.status(e.code || 500).json({ status: false, message: e.code ? e.message : "Backup tidak ditemukan" }); }
+});
+// pulihkan DB dari file hasil unduhan (backup otomatis dibuat dulu sebelum ditimpa)
+app.post("/api/admin/db/restore", send(req => {
+  needOwnerAcc(req.body);
+  const d = req.body?.data;
+  if (!d || typeof d !== "object" || Array.isArray(d) || !d.users || typeof d.users !== "object" || Array.isArray(d.users)) throw bad("File bukan DB Renanime yang valid", 400);
+  makeBackup("prerestore", true);
+  const next = { users: {}, comments: [], chat: [], notices: [], ...d };
+  if (!Array.isArray(next.comments)) next.comments = [];
+  if (!Array.isArray(next.chat)) next.chat = [];
+  if (!Array.isArray(next.notices)) next.notices = [];
+  for (const k of Object.keys(db)) delete db[k];
+  Object.assign(db, next);
+  for (const u of Object.values(db.users)) if (u && !u.boss) { u.admin = false; u.owner = false; u.root = false; }
+  statCache.at = 0; catLoaded = false; for (const c of CATS) catSets[c].clear();
+  flushDb();
+  return { users: Object.keys(db.users).length, comments: db.comments.length, notices: db.notices.length };
+}));
+
+// =====================================================================
+//  INFORMASI (lonceng di samping profil) - ditambah dari panel admin
+// =====================================================================
+const NOTICE_KINDS = ["info", "update", "maintenance", "promo"];
+const pubNotice = n => ({ id: n.id, title: n.title, body: n.body, kind: n.kind, pin: !!n.pin, at: n.at });
+app.get("/api/notices", send(() => {
+  return db.notices.slice().sort((a, b) => (b.pin ? 1 : 0) - (a.pin ? 1 : 0) || b.at - a.at).slice(0, 50).map(pubNotice);
+}));
+app.post("/api/admin/notice", send(req => {
+  const me = needAdmin(req.body), b = req.body, act = String(b.act || "list");
+  const out = () => db.notices.slice().sort((x, y) => (y.pin ? 1 : 0) - (x.pin ? 1 : 0) || y.at - x.at).map(pubNotice);
+  if (act === "list") return out();
+  if (act === "create") {
+    const title = clean(b.title, 80), body = clean(b.body, 1000);
+    if (title.length < 2) throw bad("Judul minimal 2 karakter");
+    if (!body) throw bad("Isi informasi tidak boleh kosong");
+    db.notices.push({ id: crypto.randomUUID().replace(/-/g, "").slice(0, 12), title, body, kind: NOTICE_KINDS.includes(b.kind) ? b.kind : "info", pin: !!b.pin, at: Date.now(), by: me });
+    if (db.notices.length > 200) { const i = db.notices.findIndex(n => !n.pin); db.notices.splice(i < 0 ? 0 : i, 1); }
+  } else if (act === "pin") {
+    const n = db.notices.find(x => x.id === String(b.id || "")); if (!n) throw bad("Informasi tidak ditemukan", 404);
+    n.pin = !n.pin;
+  } else if (act === "delete") {
+    const i = db.notices.findIndex(x => x.id === String(b.id || "")); if (i < 0) throw bad("Informasi tidak ditemukan", 404);
+    db.notices.splice(i, 1);
+  } else throw bad("Aksi tidak dikenal", 404);
+  saveDb();
+  return out();
+}));
+
+// ---- admin lewat bot WhatsApp (aktif hanya kalau BOT_KEY diisi, minimal 24 karakter) ----
+const BOT_KEY = process.env.BOT_KEY || (await (await import("node:fs/promises")).readFile(new URL("./bot-key.txt", import.meta.url), "utf8").catch(() => "")).trim();
+const BOT_HELP = `*Admin RENANIME*
+.admin stats
+.admin cari <nama>
+.admin koin @handle <jumlah>
+.admin xp @handle <jumlah>
+.admin level @handle <level>
+.admin ban @handle <alasan>
+.admin unban @handle
+.admin verif @handle
+.admin unverif @handle
+.admin kode <koin> <jumlah orang>
+.admin info <judul> | <isi>`;
+function botCommand(text) {
+  const [, cmd = "", ...args] = text.trim().split(/\s+/);
+  const find = h => {
+    const want = String(h || "").replace(/^@/, "").toLowerCase();
+    const u = want && Object.values(db.users).find(x => x.google && (x.handle || "").toLowerCase() === want);
+    if (!u) throw bad("Pengguna tidak ditemukan. Cek handle dengan .admin cari <nama>", 404);
+    return u;
+  };
+  const int = (v, min, max) => { const n = Number(v); if (!Number.isInteger(n) || n < min || n > max) throw bad(`Angka harus ${min} sampai ${max}`); return n; };
+  const done = msg => { statCache.at = 0; saveDb(); return msg; };
+  switch (cmd.toLowerCase()) {
+    case "stats": {
+      const us = Object.values(db.users), g = us.filter(u => u.google);
+      return `Akun Google: ${g.length}\nProfil tamu: ${us.length - g.length}\nAktif 7 hari: ${g.filter(u => Date.now() - (u.updated || u.joined || 0) < 7 * 864e5).length}\nKomentar: ${db.comments.length}\nPesan chat: ${db.chat.length}`;
+    }
+    case "cari": {
+      const q = args.join(" ").toLowerCase();
+      const list = Object.values(db.users).filter(u => u.google && (u.name.toLowerCase().includes(q) || (u.handle || "").toLowerCase().includes(q))).slice(0, 10);
+      return list.map(u => `${u.name} (@${u.handle}) · ${u.coins || 0} koin${u.banned ? " · DIBLOKIR" : ""}`).join("\n") || "Tidak ada pengguna.";
+    }
+    case "koin": {
+      const u = find(args[0]), n = int(args[1], -1e7, 1e7);
+      u.coins = Math.max(0, (u.coins || 0) + n);
+      return done(`Koin ${u.name} sekarang ${u.coins}`);
+    }
+    case "xp": case "level": {
+      const u = find(args[0]), cur = stats().get(u.id)?.xp || 0;
+      const want = cmd.toLowerCase() === "xp" ? Math.max(0, cur + int(args[1], -1e9, 1e9)) : xpAt(int(args[1], 1, 1000));
+      u.bonusXp = (u.bonusXp || 0) + want - cur;
+      return done(`${u.name}: level ${levelOf(want)}, ${want} XP`);
+    }
+    case "ban": {
+      const u = find(args[0]);
+      if (isOwner(u)) throw bad("Owner tidak bisa diblokir");
+      u.banned = { at: Date.now(), by: "bot", reason: clean(args.slice(1).join(" "), 120) }; u.tokens = [];
+      return done(`${u.name} diblokir`);
+    }
+    case "unban": { const u = find(args[0]); delete u.banned; return done(`Blokir ${u.name} dibuka`); }
+    case "verif": case "unverif": {
+      const u = find(args[0]); u.verified = cmd.toLowerCase() === "verif";
+      return done(`Centang ${u.name}: ${u.verified ? "aktif" : "mati"}`);
+    }
+    case "kode": {
+      const coins = int(args[0], 1, 1e6), max = int(args[1], 1, 1e5), code = "RENA-" + crypto.randomBytes(3).toString("hex").toUpperCase();
+      db.codes = db.codes || {}; db.codes[code] = { code, coins, max, used: [], at: Date.now(), by: "bot" };
+      return done(`Kode: ${code}\n${coins} koin untuk ${max} orang`);
+    }
+    case "info": {
+      const [t, ...rest] = text.replace(/^\s*\S+\s+\S+\s*/, "").split("|");
+      const title = clean(t, 80), body = clean(rest.join("|"), 1000);
+      if (title.length < 2 || !body) throw bad("Format: .admin info <judul> | <isi>");
+      db.notices.push({ id: crypto.randomUUID().replace(/-/g, "").slice(0, 12), title, body, kind: "info", pin: false, at: Date.now(), by: "bot" });
+      return done("Pengumuman terkirim");
+    }
+    default: return BOT_HELP;
+  }
+}
+app.post("/api/bot", send(req => {
+  if (BOT_KEY.length < 24) throw bad("Fitur bot belum diaktifkan", 404);
+  if (sha(String(req.get("x-bot-key") || "")) !== sha(BOT_KEY)) throw bad("Kunci bot salah", 403);
+  return { reply: botCommand(String(req.body?.text || "")) };
 }));
 
 app.get("*", (_, res) => res.sendFile(path.join(root, "public", "index.html")));
