@@ -2204,3 +2204,5 @@ window.route = route;
 window.addEventListener("hashchange", route);
 route();
 startGate();
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
