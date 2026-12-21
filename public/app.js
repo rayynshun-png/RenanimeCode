@@ -1868,7 +1868,7 @@ async function logout() {
 async function startGate() {
   if (readProf().google || store.get(GUEST, false)) return;
   const g = document.createElement("div"); g.className = "gate";
-  g.innerHTML = `<div class="gate-box"><img src="/icons/icon-192.png" alt="" width="72" height="72"><h2>Selamat datang di RENANIME</h2><p>Masuk dengan Google untuk ikut komentar dan chat publik, atau lanjut tanpa akun untuk menonton saja.</p><div class="g-slot" id="gateSlot"></div><button type="button" class="btn ghost" id="gateGuest">Lanjut tanpa akun</button></div>`;
+  g.innerHTML = `<div class="gate-box"><img src="/icon-192.png" alt="" width="72" height="72"><h2>Selamat datang di RENANIME</h2><p>Masuk dengan Google untuk ikut komentar dan chat publik, atau lanjut tanpa akun untuk menonton saja.</p><div class="g-slot" id="gateSlot"></div><button type="button" class="btn ghost" id="gateGuest">Lanjut tanpa akun</button></div>`;
   document.body.appendChild(g); document.body.classList.add("noscroll");
   const done = () => { g.remove(); document.body.classList.remove("noscroll"); };
   $("#gateGuest", g).onclick = () => { store.set(GUEST, true); done(); };
