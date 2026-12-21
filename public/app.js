@@ -119,16 +119,18 @@ const card = (s, href, sub, pct) => !s.poster || (s.mediaType === "movie" && isB
 const wideCard = s => {
   seriesIndex.has(s.slug) || seriesIndex.set(s.slug, s);
   const gen = (s.genres || []).slice(0, 3).map(g => `<span class="wg">${esc(typeof g === "object" ? g.name || g.title || "" : g)}</span>`).join("");
-  const n = epNum(s.totalEps || s.latestEp);
+  const up = s.provider === "otakudesu";
+  const n = up ? "" : epNum(s.totalEps || s.latestEp);
+  const when = up && s.start ? fmtDate(s.start) : s.year;
   return `<a class="wcard" href="#/anime/${enc(s.slug)}" data-w="${esc(s.slug)}"><div class="wposter">${posterImg(s)}<span class="ep-badge" data-wb ${n ? "" : "hidden"}>EPS ${esc(n)}</span></div>
-    <div class="wbody"><div class="wchips"><span class="wchip" data-ws>${esc(s.status || "Ongoing")}</span>${s.year ? `<span class="wdate">${esc(s.year)}</span>` : ""}</div>
+    <div class="wbody"><div class="wchips"><span class="wchip" data-ws>${esc(s.status || "Ongoing")}</span>${when ? `<span class="wdate">${esc(when)}</span>` : ""}</div>
     <h3>${esc(s.title)}</h3><div class="wgens" data-wg>${gen}</div>
     <div class="wmeta" data-wm>${[s.studio ? esc(s.studio) : "", s.rating ? `${ic("star")}${esc(s.rating)}` : ""].filter(Boolean).join('<i>•</i>')}</div>
     <p class="wsyn" data-wy>${esc(s.synopsis || "")}</p></div></a>`;
 };
 const wideList = list => `<div class="wlist">${list.filter(s => s.poster).map(wideCard).join("")}</div>`;
 function fillWide(list) {
-  const todo = list.filter(s => s.poster && (!(s.genres || []).length || !s.synopsis || !epNum(s.totalEps || s.latestEp)));
+  const todo = list.filter(s => s.poster && (!(s.genres || []).length || !s.synopsis || (s.provider !== "otakudesu" && !epNum(s.totalEps || s.latestEp))));
   let i = 0;
   const worker = async () => {
     while (i < todo.length) {
@@ -169,16 +171,17 @@ function buildSpotlight(items) {
     return `<article class="spot ${i ? "" : "on"}" aria-hidden="${i ? "true" : "false"}">
       <div class="spot-bg" style="background-image:url('${esc(img(s.banner || s.poster))}')"></div>
       <div class="spot-body">
-        <span class="spot-rank">Populer #${i + 1}</span>
+        <span class="spot-rank"><b class="t10"><i>TOP</i>10</b><span>#${i + 1} di Trending hari ini</span></span>
         <h1>${esc(s.title)}</h1>
         ${meta ? `<div class="spot-meta">${meta}</div>` : ""}
         ${s.synopsis ? `<p>${esc(s.synopsis)}</p>` : ""}
         <div class="spot-actions">
-          <a class="btn lg" href="#/anime/${enc(s.slug)}">${ic("play")}Tonton</a>
-          <a class="btn ghost lg" href="#/anime/${enc(s.slug)}">${ic("info")}Detail</a>
+          <a class="btn lg spot-play" href="#/anime/${enc(s.slug)}">${ic("play")}Putar</a>
+          <a class="btn ghost lg spot-info" href="#/anime/${enc(s.slug)}">${ic("info")}Info Lainnya</a>
           ${favRound(s.slug)}
         </div>
       </div>
+      ${s.type ? `<div class="spot-tag">${esc(s.type)}</div>` : ""}
     </article>`;
   }).join("");
   const segs = list.map((_, i) => `<button type="button" class="${i ? "" : "on"}" data-go="${i}" aria-label="Slide ${i + 1}"><span></span></button>`).join("");
@@ -234,41 +237,8 @@ const genreBar = genres => genres?.length
   : "";
 
 
-// ---------- streak nonton ----------
-// Menyala bila hari ini sudah menonton (>= 30 detik pemutaran). Lewat sehari tanpa nonton -> padam & reset ke 0.
-const STREAK = "rena_streak";
-const dayStr = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-const addDays = (str, n) => { const [y, m, d] = str.split("-").map(Number); return dayStr(new Date(y, m - 1, d + n)); };
-function streakState() {
-  const s = store.get(STREAK, { count: 0, last: "", best: 0 }), today = dayStr();
-  const lit = s.last === today;
-  const alive = lit || s.last === addDays(today, -1);
-  return { count: alive ? s.count || 0 : 0, lit, best: s.best || 0 };
-}
-function renderStreak(pop) {
-  const b = $("#streakBtn"); if (!b) return;
-  const st = streakState();
-  b.classList.toggle("lit", st.lit); b.classList.toggle("off", !st.lit);
-  $("#streakNum").textContent = st.count;
-  if (pop) { b.classList.remove("pop"); void b.offsetWidth; b.classList.add("pop"); }
-}
-let watchSec = 0;
-function streakTick() {
-  if (streakState().lit) return;
-  if (++watchSec < 30) return;
-  const s = store.get(STREAK, { count: 0, last: "", best: 0 }), today = dayStr();
-  const count = s.last === addDays(today, -1) ? (s.count || 0) + 1 : 1;
-  store.set(STREAK, { count, last: today, best: Math.max(s.best || 0, count) });
-  watchSec = 0; renderStreak(true);
-  toast(count > 1 ? `Streak ${count} hari! Pertahankan besok.` : "Streak dimulai! Nonton lagi besok.");
-}
-$("#streakBtn").onclick = () => {
-  const st = streakState();
-  toast(st.lit ? `Streak ${st.count} hari menyala. Rekor: ${st.best} hari.` : st.count ? `Streak ${st.count} hari akan padam. Nonton hari ini untuk lanjut!` : "Tonton anime hari ini untuk menyalakan streak.");
-};
-document.addEventListener("visibilitychange", () => { if (!document.hidden) renderStreak(); });
-setInterval(renderStreak, 60000);
-renderStreak();
+// leaderboard: border hanya tampil bila pengguna memang memasang border (tanpa border otomatis dari level)
+const onlyEquipped = u => ({ ...u, bd: Number.isInteger(u?.bd) && u.bd > 0 ? u.bd : 0 });
 
 // ---------- halaman ----------
 let lbPeriod = "all";
@@ -278,13 +248,13 @@ async function fillLeader() {
   const tabs = [["all", "Total"], ["day", "Harian"], ["week", "Mingguan"], ["month", "Bulanan"]].map(([k, l]) => `<button type="button" data-p="${k}" class="${p === k ? "on" : ""}">${l}</button>`).join("");
   let it = null; try { it = p === "all" ? (await api("/api/leaderboard")).items.slice(0, 8).map(u => ({ ...u, gain: u.xp })) : (await api(`/api/leaderboard/top?period=${p}`)).items; } catch {}
   if (!box.isConnected || p !== lbPeriod) return;
-  const frame = (u, f) => ({ ...u, bd: FX.borderOf(u) || f });
+  const frame = u => onlyEquipped(u);
   const pod = (pos, f) => { const u = it[pos - 1]; return u
-    ? `<button type="button" class="lb-pod p${pos}" data-user="${esc(u.id)}"><span>#${pos}</span>${avatarHtml(frame(u, f), "xl")}<b>${nameHtml(u)}</b><small>Lv ${u.level}</small><em>${fmtN(u.gain)} XP</em></button>`
+    ? `<button type="button" class="lb-pod p${pos}" data-user="${esc(u.id)}"><span>#${pos}</span>${avatarHtml(frame(u), "xl")}<b>${nameHtml(u)}</b>${tagsHtml(u)}<em>${fmtN(u.gain)} XP</em></button>`
     : `<div class="lb-pod p${pos}"><span>#${pos}</span><small>Masih kosong</small></div>`; };
   const body = !it ? `<div class="state">Peringkat gagal dimuat. Ketuk tab untuk coba lagi.</div>`
     : !it.length ? `<div class="state">Belum ada XP di periode ini. Nonton anime, baca komik, atau kirim komentar untuk jadi nomor 1.</div>`
-    : `<div class="lb-top">${pod(2, 5)}${pod(1, 8)}${pod(3, 1)}</div>${it.slice(3).map((u, i) => `<button type="button" class="lb-row" data-user="${esc(u.id)}"><span>${i + 4}</span>${avatarHtml(u, "md")}<div><b>${nameHtml(u)}</b><small>${esc(u.title)} · Lv ${u.level}</small></div><em>${fmtN(u.gain)}</em></button>`).join("")}`;
+    : `<div class="lb-top">${pod(2, 5)}${pod(1, 8)}${pod(3, 1)}</div>${it.slice(3).map((u, i) => `<button type="button" class="lb-row" data-user="${esc(u.id)}"><span>${i + 4}</span>${avatarHtml(onlyEquipped(u), "md")}<div><b>${nameHtml(u)}</b><small>${esc(u.title)}</small>${tagsHtml(u)}</div><em>${fmtN(u.gain)}</em></button>`).join("")}`;
   box.innerHTML = `<div class="lb-head"><h2>${ic("trophy")}Top Leaderboard</h2><div class="lb-tabs">${tabs}</div></div><div class="lb-card">${body}<a class="btn ghost lb-all" href="#/ranking">Papan peringkat lengkap</a></div>`;
   box.onclick = e => {
     const t = e.target.closest("[data-p]"); if (t) { lbPeriod = t.dataset.p; return fillLeader(); }
@@ -301,23 +271,27 @@ async function home() {
   const cont = hist.length
     ? `<section class="sec"><div class="sec-head"><h2>Lanjut nonton &amp; baca</h2><a href="#/riwayat">Riwayat${ic("chev-r")}</a></div><div class="rail">${hist.map(x => card(x, histHref(x), `<small>${esc(histSub(x))}</small>`, progOf(x))).join("")}</div></section>`
     : "";
+  const quick = `<div class="qk"><a class="qk-b" href="#/ranking">${ic("trophy")}<span>Leaderboard</span></a><button type="button" class="qk-b" id="homeSearch">${ic("search2")}<span>Pencarian</span></button><a class="qk-b" id="frBtn" href="#/teman">${ic("send")}<span>Pesan antar teman</span></a><a class="qk-b qk-shop" href="#/border">${ic("sticker")}<span>Toko Border &amp; Koin</span><em>Beli border keren</em></a></div>`;
   const chatSec = `<a class="hc" href="#/chat" id="homeChat" aria-label="Buka chat publik"><div class="hc-empty">Memuat chat…</div></a>`;
   view.innerHTML = hero + `<div class="wrap ${hero ? "pull" : "page"}">` +
-    chatSec + cont +
+    quick + chatSec + cont +
     row("Favoritmu", readFav().slice(0, 20), "#/favorit") +
     topList(d.trending, "#/list/trending/-/1") +
     `<section class="sec" id="homeChars" hidden></section>` +
     `<section class="sec" id="homeLb"><div class="state">Memuat peringkat…</div></section>` +
     row("Anime Movie", d.animeMovies, "#/list/animemovie/-/1") +
-    wideRow("Ongoing terbaru", d.ongoing, "#/list/ongoing/-/1") +
-    row("Movie &amp; Special", d.toku, "#/list/toku/-/1") +
+    wideRow("Upcoming Anime", d.upcoming, "#/list/upcoming/-/1") +
+    wideRow("Ongoing Anime", d.ongoing, "#/list/ongoing/-/1") +
+    row("Tokusatsu", d.toku, "#/list/toku/-/1") +
     row("Donghua terbaru", d.donghua, "#/list/donghua/-/1") +
     `<section class="sec" id="homeKomik"></section>` +
     row("Movie terbaru", d.movies, "#/list/movie/-/1") +
     `</div>`;
+  $("#homeSearch").onclick = openSearch;
   initSpotlight();
   fillLeader();
   fillWide((d.ongoing || []).slice(0, 6));
+  fillWide((d.upcoming || []).slice(0, 6));
   homeChat();
   fillKomik("#homeKomik");
   fillChars();
@@ -477,23 +451,45 @@ async function scheduleView(selected = WEEKDAYS[(new Date().getDay() + 6) % 7]) 
 
 
 
-const KIND_TITLE = { trending: "Trending minggu ini", ongoing: "Ongoing", movie: "Movie", donghua: "Donghua", animemovie: "Anime Movie", toku: "Tokusatsu", recommendation: "Rekomendasi", komik: "Komik" };
+const KIND_TITLE = { upcoming: "Upcoming Anime", trending: "Trending minggu ini", ongoing: "Ongoing", movie: "Movie", donghua: "Donghua", animemovie: "Anime Movie", toku: "Tokusatsu", recommendation: "Rekomendasi", komik: "Komik" };
 async function listView(kind, value, pg, titleOverride) {
   loading();
   const v = value === "-" ? "" : value;
-  const isToku = kind === "toku", isKomik = kind === "komik";
-  const [items, secs] = await Promise.all([
-    isKomik ? api(`/api/komik/list?type=${enc(v)}&page=${pg}`) : api(`/api/list?kind=${enc(kind)}&value=${enc(v)}&page=${pg}${kind === "search" ? "&komik=1" : ""}`),
-    []
-  ]);
-  const tokuSecs = isKomik ? `<div class="kinds">${[["-", "Semua"], ["manga", "Manga"], ["manhwa", "Manhwa"], ["manhua", "Manhua"]].map(([k, l]) => `<a class="genre-chip ${(v || "-") === k ? "on" : ""}" href="#/list/komik/${k}/1">${l}</a>`).join("")}</div>` : ""; // chip bagian toku dihapus; komik punya chip tipe
-  const base = kind === "search" ? `#/search/${enc(v)}` : `#/list/${kind}/${enc(value)}`;
-  const title = titleOverride || (kind === "toku" ? "Movie &amp; Special" : kind === "genre" ? `Genre: ${esc(v)}` : KIND_TITLE[kind] || kind);
-  const kinds = KIND_TITLE[kind] ? `<div class="kinds">${Object.entries(KIND_TITLE).map(([k, t]) => `<a class="genre-chip ${k === kind ? "on" : ""}" href="#/list/${k}/-/1">${t}</a>`).join("")}</div>` : "";
-  view.innerHTML = page(`<h2 class="t" style="margin-bottom:14px">${title}</h2>` + kinds + tokuSecs +
-    (items.length ? (kind === "ongoing" ? wideList(items) : `<div class="grid">${items.map(s => isKomik ? kcard(s) : card(s)).join("")}</div>`) : '<div class="state">Tidak ada hasil.</div>') +
-    `<div class="pager"><a class="btn ghost" aria-disabled="${pg <= 1}" href="${base}/${pg - 1}" aria-label="Sebelumnya">${ic("chev-l")}</a><b>${pg}</b><a class="btn ghost" aria-disabled="${items.length < (isToku || isKomik ? 1 : 24)}" href="${base}/${pg + 1}" aria-label="Berikutnya">${ic("chev-r")}</a></div>`);
-  if (kind === "ongoing") fillWide(items);
+  const isToku = kind === "toku", isKomik = kind === "komik", isWide = kind === "ongoing" || kind === "upcoming";
+  const fetchPage = n => isKomik ? api(`/api/komik/list?type=${enc(v)}&page=${n}`) : api(`/api/list?kind=${enc(kind)}&value=${enc(v)}&page=${n}${kind === "search" ? "&komik=1" : ""}`);
+  const items = await fetchPage(pg);
+  const tokuSecs = isKomik ? `<div class="kinds">${[["-", "Semua"], ["manga", "Manga"], ["manhwa", "Manhwa"], ["manhua", "Manhua"]].map(([k, l]) => `<a class="genre-chip ${(v || "-") === k ? "on" : ""}" href="#/list/komik/${k}/1">${l}</a>`).join("")}</div>` : "";
+  const title = titleOverride || (kind === "toku" ? "Tokusatsu" : kind === "genre" ? `Genre: ${esc(v)}` : KIND_TITLE[kind] || kind);
+  const kinds = KIND_TITLE[kind] ? `<nav class="fmt-bar" aria-label="Format"><div class="fmt-in">${Object.entries(KIND_TITLE).map(([k, t]) => `<a class="fmt-b ${k === kind ? "on" : ""}" href="#/list/${k}/-/1">${t}</a>`).join("")}</div></nav>` : "";
+  const one = s => isKomik ? kcard(s) : card(s);
+  const body = items.length
+    ? (isWide ? `<div class="wlist" id="lvList">${items.filter(s => s.poster).map(wideCard).join("")}</div>` : `<div class="grid" id="lvList">${items.map(one).join("")}</div>`)
+    : '<div class="state">Tidak ada hasil.</div>';
+  view.innerHTML = page(`<h2 class="t" style="margin-bottom:14px">${title}</h2>` + kinds + tokuSecs + body + `<div class="lv-more" id="lvMore" style="text-align:center;padding:18px;opacity:.6;font-size:13px"></div>`);
+  if (isWide) fillWide(items);
+  { const fi = $(".fmt-in"), fo = $(".fmt-b.on", fi || document); if (fi && fo) fi.scrollLeft = fo.offsetLeft - (fi.clientWidth - fo.offsetWidth) / 2; }
+  const list = $("#lvList"), more = $("#lvMore");
+  if (!list || !items.length) { more?.remove(); return; }
+  const keyOf = s => s.slug || s.id || s.title;
+  const seen = new Set(items.map(keyOf));
+  let next = pg + 1, busy = false, done = false;
+  const minFull = isToku || isKomik ? 1 : 24;
+  if (items.length < minFull) done = true;
+  const io = new IntersectionObserver(async es => {
+    if (!es.some(e => e.isIntersecting) || busy || done) return;
+    if (!more.isConnected) { io.disconnect(); return; }
+    busy = true; more.textContent = "Memuat…";
+    try {
+      const more_ = (await fetchPage(next++)).filter(s => { const k = keyOf(s); if (seen.has(k)) return false; seen.add(k); return true; });
+      if (!more.isConnected) return io.disconnect();
+      if (!more_.length) { done = true; more.textContent = "Sudah sampai akhir"; io.disconnect(); return; }
+      list.insertAdjacentHTML("beforeend", more_.map(s => isWide ? wideCard(s) : one(s)).join(""));
+      if (isWide) fillWide(more_);
+      more.textContent = "";
+    } catch { more.textContent = "Gagal memuat, scroll lagi untuk mencoba"; next--; }
+    busy = false;
+  }, { rootMargin: "600px" });
+  if (done) { more.textContent = ""; } else io.observe(more);
 }
 
 // ---------- format tanggal & views ----------
@@ -637,7 +633,7 @@ function createPlayer(box, o) {
   const S = o.streams;
   let idx = 0, hls = null, levels = [], lvl = -1, tok = 0, dead = false;
   let panel = "main", menuOpen = false, dragging = false, netRetry = 0;
-  let hideT, saveT, tapT, streakT, lastTap = 0;
+  let hideT, saveT, tapT, lastTap = 0;
 
   box.innerHTML = `<div class="vp paused" tabindex="0">
     <video playsinline preload="metadata" disableremoteplayback></video>
@@ -920,7 +916,6 @@ function createPlayer(box, o) {
     store.set(POS, p);
   }
   saveT = setInterval(() => { if (!v.paused) savePos(); }, 5000);
-  streakT = setInterval(() => { if (!v.paused && !v.seeking && v.readyState > 2) streakTick(); }, 1000);
 
   // ----- media session (kontrol layar kunci / notifikasi) -----
   if ("mediaSession" in navigator) {
@@ -1016,7 +1011,7 @@ function createPlayer(box, o) {
   function destroy() {
     dead = true; tok++;
     savePos();
-    clearInterval(saveT); clearInterval(streakT); clearTimeout(hideT); clearTimeout(tapT);
+    clearInterval(saveT); clearTimeout(hideT); clearTimeout(tapT);
     document.removeEventListener("keydown", onKey);
     document.removeEventListener("fullscreenchange", onFs);
     document.removeEventListener("webkitfullscreenchange", onFs);
@@ -1061,7 +1056,7 @@ async function watch(slug, epKey) {
     try { if (navigator.share) await navigator.share(data); else { await navigator.clipboard.writeText(data.url); toast("Tautan disalin"); } } catch {}
   };
   view.innerHTML = `<div class="wrap page watch wv" style="--cover:url('${esc(img(cover))}')">
-    <div class="watch-top"><a class="icon-btn" href="#/anime/${enc(slug)}" aria-label="Kembali">${ic("arrow-l")}</a>
+    <div class="watch-top"><a class="icon-btn" href="#/anime/${enc(slug)}" aria-label="Kembali ke detail">${ic("arrow-l")}</a><a class="icon-btn" href="#/" aria-label="Ke beranda">${ic("home")}</a>
       <div><h1>${esc(s.title)}</h1></div><span style="margin-left:auto">${favRound(slug)}</span></div>
     <div class="player" id="player"></div>
     <div class="wv-info"><div class="wv-ep"><small>${esc(s.title)}</small><h2>Episode ${esc(ep.episode)}</h2>${ep.title && ep.title !== ep.episode ? `<p>${esc(ep.title)}</p>` : fmtDate(ep.date) ? `<p>${esc(fmtDate(ep.date))}</p>` : ""}</div>
@@ -1154,10 +1149,10 @@ document.addEventListener("click", e => {
   const day = e.target.closest("[data-schedule-day]");
   if (day) { scheduleView(day.dataset.scheduleDay).catch(pageFail); return; }
   const r = e.target.closest("[data-rmh]");
-  if (r) { e.preventDefault(); store.set(HIST, readHist().filter(x => x.slug !== r.dataset.rmh)); route(); return; }
+  if (r) { e.preventDefault(); store.set(HIST, readHist().filter(x => x.slug !== r.dataset.rmh)); pushLists(true); route(); return; }
   if (e.target.closest("[data-clear]")) {
     askConfirm({ title: "Hapus semua riwayat?", text: "Semua anime yang pernah kamu tonton akan dihapus dari riwayat. Tindakan ini tidak bisa dibatalkan.", ok: "Hapus semua", cancel: "Batal" })
-      .then(yes => { if (yes) { store.set(HIST, []); route(); toast("Riwayat dihapus"); } });
+      .then(yes => { if (yes) { store.set(HIST, []); pushLists(true); route(); toast("Riwayat dihapus"); } });
   }
 });
 
@@ -1183,7 +1178,7 @@ const avatarHtml = (u, cls = "") => {
   const z = (cls.match(/\b(xs|sm|md|xl|xxl|pub|hero)\b/) || [, "def"])[1];
   return `<span class="avb b${bd} z-${z}">${raw}${FX.borderArt(bd)}</span>`;
 };
-function renderProfBtn() { const b = $("#profBtn"); if (b) b.innerHTML = avatarHtml(readProf(), "sm"); }
+function renderProfBtn() { const b = $("#profBtn"); if (!b) return; const p = readProf(); b.innerHTML = p.google ? avatarHtml(p, "sm") : `<span class="av sm guest-av">${ic("user")}</span>`; }
 renderProfBtn();
 
 async function apiPost(path, body) {
@@ -1194,22 +1189,25 @@ async function apiPost(path, body) {
   return j.data;
 }
 let profSynced = false;
-async function syncProfile(force = false) {
+async function syncProfile(force = false, handle) {
   if (profSynced && !force) return;
   const p = readProf();
-  const r = await apiPost("/api/profile", { id: p.id, name: p.name, bio: p.bio, avatar: p.avatar });
+  const r = await apiPost("/api/profile", { id: p.id, name: p.name, bio: p.bio, avatar: p.avatar, ...(handle ? { handle } : {}) });
   profSynced = true;
   store.set(PROF, { ...readProf(), handle: r.handle, synced: true });
   pushLists();
 }
 // favorit & riwayat dikirim ke server hanya jika profilmu sudah terdaftar (pernah komentar/edit/login)
 let listsT = 0;
-function pushLists() {
+function pushLists(now = false) {
   clearTimeout(listsT);
-  listsT = setTimeout(() => {
+  const send = (tries = 0) => {
     const p = readProf(); if (!p.synced && !p.google) return;
-    apiPost("/api/profile/lists", { id: p.id, favs: readFav().slice(0, 60), hist: readHist().slice(0, 30) }).catch(() => {});
-  }, 4000);
+    // now = true: dipakai saat hapus riwayat, supaya salinan di server ikut hilang (bukan hanya localStorage)
+    apiPost("/api/profile/lists", { id: p.id, favs: readFav().slice(0, 60), hist: readHist().slice(0, 30), clear: now || undefined })
+      .catch(() => { if (now && tries < 2) setTimeout(() => send(tries + 1), 3000); });
+  };
+  if (now) send(); else listsT = setTimeout(send, 4000);
 }
 
 // foto profil: potong persegi 128px lalu kompres
@@ -1253,6 +1251,7 @@ function editProfile() {
       <div><button type="button" class="btn ghost" id="epChange">${T("e.change")}</button><button type="button" class="dt-link" id="epDel">${T("e.del")}</button></div>
       <input type="file" id="epFile" accept="image/*" hidden></div>
     <label class="fld"><span>${T("e.name")}</span><input id="epName" maxlength="24" value="${esc(p.name)}" autocomplete="off"></label>
+    <label class="fld"><span>${T("e.user")} <em id="epUCnt"></em></span><div class="ep-user"><i>@</i><input id="epUser" maxlength="20" value="${esc(p.handle || "")}" placeholder="username" autocomplete="off" autocapitalize="none" spellcheck="false"></div><small class="ep-hint">${T("e.userHint")}</small></label>
     <label class="fld"><span>${T("e.bio")} <em id="epCnt">${p.bio.length}/160</em></span><textarea id="epBio" rows="3" maxlength="160" placeholder="${T("e.bioPh")}">${esc(p.bio)}</textarea></label>
     <div class="dlg-act"><button type="button" class="btn ghost" id="epCancel">${T("e.cancel")}</button><button type="button" class="btn" id="epSave">${T("e.save")}</button></div>`);
   const paint = () => { $("#epPick .av", el).outerHTML = avatarHtml({ name: $("#epName", el).value || p.name, avatar: av }, "xl nob"); };
@@ -1261,6 +1260,7 @@ function editProfile() {
   $("#epDel", el).onclick = () => { av = ""; paint(); };
   $("#epName", el).oninput = () => { if (!av) paint(); };
   $("#epBio", el).oninput = e => { $("#epCnt", el).textContent = `${e.target.value.length}/160`; };
+  $("#epUser", el).oninput = e => { e.target.value = e.target.value.toLowerCase().replace(/[^a-z0-9_.]/g, ""); };
   $("#epFile", el).onchange = async e => {
     try { av = await resizeAvatar(e.target.files[0]); paint(); } catch (er) { toast(er.message); }
     e.target.value = "";
@@ -1269,10 +1269,16 @@ function editProfile() {
   $("#epSave", el).onclick = async () => {
     const name = $("#epName", el).value.replace(/\s+/g, " ").trim(), bio = $("#epBio", el).value.trim();
     if (name.length < 2) return toast("Nama minimal 2 karakter");
+    const user = $("#epUser", el).value.trim().replace(/^@/, "").toLowerCase(), userChanged = !!user && user !== (p.handle || "");
+    if (userChanged && (!/^[a-z0-9_.]{3,20}$/.test(user) || /^[._]|[._]$|\.\./.test(user))) return toast(T("e.userBad"));
     store.set(PROF, { ...p, name, bio, avatar: av });
-    renderProfBtn(); close();
-    try { await syncProfile(true); toast(T("e.saved")); }
-    catch (er) { profSynced = false; toast("Tersimpan di perangkat. Sinkron ke server gagal: " + er.message); }
+    renderProfBtn();
+    try { await syncProfile(true, userChanged ? user : undefined); close(); toast(T("e.saved")); }
+    catch (er) {
+      profSynced = false;
+      if (/username/i.test(er.message)) return toast(er.message); // sheet tetap terbuka supaya bisa dicoba username lain
+      close(); toast("Tersimpan di perangkat. Sinkron ke server gagal: " + er.message);
+    }
     if (location.hash.startsWith("#/profil") || location.hash.startsWith("#/setting") || location.hash.startsWith("#/watch")) route();
   };
 }
@@ -1281,10 +1287,10 @@ async function showUserCard(uid) {
   const me = readProf();
   const { el, close } = openSheet(`<div class="uc"><div class="state">Memuat profil…</div></div>`);
   try {
-    const u = uid === me.id ? { ...me, joined: me.created } : await api(`/api/profile?id=${enc(uid)}`);
+    const u = uid === me.id ? { ...me, joined: me.created, level: me.lv } : await api(`/api/profile?id=${enc(uid)}`);
     let n = "";
     try { n = (await api(`/api/profile?id=${enc(uid)}`)).comments; } catch {}
-    $(".uc", el).innerHTML = `${avatarHtml(u, "xl")}<h3>${nameHtml(u)}${uid === me.id ? ' <em class="you">Kamu</em>' : ""}</h3>
+    $(".uc", el).innerHTML = `<div class="uc-head">${avatarHtml({ ...u, lv: u.level || u.lv }, "xl")}<div class="uc-identity"><h3>${nameHtml(u)}</h3>${u.handle ? `<small>@${esc(u.handle)}</small>` : ""}<div>${lvTag(u)}${uid === me.id ? ' <em class="you">Kamu</em>' : ""}</div></div></div>
       <p class="uc-bio">${u.bio ? esc(u.bio) : '<span class="mute">Belum ada bio.</span>'}</p>
       <div class="uc-stats">${n !== "" ? `<div><b>${n}</b><span>Komentar</span></div>` : ""}<div><b>${u.joined ? new Date(u.joined).toLocaleDateString("id-ID", { month: "short", year: "numeric" }) : "-"}</b><span>Bergabung</span></div></div>
       <a class="btn" href="${uid === me.id ? "#/profil" : "#/user/" + enc(uid)}" id="ucGo">Lihat profil</a>
@@ -1308,21 +1314,130 @@ async function rankingView() {
   loading();
   const d = await api(`/api/leaderboard?uid=${enc(readProf().id)}`);
   const it = d.items, [r1, r2, r3] = [it[0], it[1], it[2]];
-  const pod = (u, pos) => u ? `<button type="button" class="pd p${pos}" data-user="${esc(u.id)}">${pos === 1 ? `<span class="crown">${ic("trophy")}</span>` : ""}${avatarHtml(u, pos === 1 ? "xxl" : "xl")}<b>${nameHtml(u)}</b><span class="lv">Lv. ${u.level}</span><small>${fmtN(u.xp)} XP</small><div class="blk">${pos}</div></button>` : `<div class="pd p${pos} empty"><div class="blk">${pos}</div></div>`;
+  const pod = (u, pos) => u ? `<button type="button" class="pd p${pos}" data-user="${esc(u.id)}">${pos === 1 ? `<span class="crown">${ic("trophy")}</span>` : ""}${avatarHtml(onlyEquipped(u), pos === 1 ? "xxl" : "xl")}<b>${nameHtml(u)}</b>${tagsHtml(u)}<small class="pd-xp">${fmtN(u.xp)} XP</small><div class="blk">${pos}</div></button>` : `<div class="pd p${pos} empty"><div class="blk">${pos}</div></div>`;
   const me = d.me, mine = readProf().id;
   const meCard = me
     ? `<div class="rk-me"><div class="rk-me-t"><div><small>Posisimu</small><strong>#${me.rank}</strong> <em>dari ${d.total}</em></div><div class="r"><small>Total XP</small><strong>${fmtN(me.xp)}</strong></div></div>
         <div class="rk-bar"><i style="width:${me.pct}%"></i></div>
         <p>${me.rank === 1 ? "Kamu di puncak peringkat!" : `${fmtN(me.gap + 1)} XP lagi untuk melewati ${esc(me.aboveName)}`} · Lv. ${me.level}</p></div>`
     : `<div class="rk-me"><p style="margin:0 0 12px">Masuk dengan Google untuk ikut peringkat. Nonton anime = +15 XP per judul, baca chapter komik = +20 XP.</p><button type="button" class="btn" data-login="ikut peringkat">Masuk dengan Google</button></div>`;
-  const rest = it.slice(3).map(u => `<button type="button" class="rk-row ${u.id === mine ? "me" : ""}" data-user="${esc(u.id)}"><span class="n">${u.rank}</span>${avatarHtml(u, "md")}<div class="m"><b>${nameHtml(u)}</b><div class="rk-lvl"><span class="lv">Lv. ${u.level}</span><div class="rk-bar sm"><i style="width:${u.pct}%"></i></div></div></div><div class="x"><b>${fmtN(u.xp)}</b><small>XP</small></div></button>`).join("");
-  view.innerHTML = page(`<div class="rk"><div class="rk-head"><div><h1>Peringkat</h1><p>${d.total} pengguna</p></div><button type="button" class="icon-btn" id="rkInfo" aria-label="Info">${ic("info")}</button></div>
+  const rest = it.slice(3).map(u => `<button type="button" class="rk-row ${u.id === mine ? "me" : ""}" data-user="${esc(u.id)}"><span class="n">${u.rank}</span>${avatarHtml(onlyEquipped(u), "md")}<div class="m"><b>${nameHtml(u)}</b><div class="rk-lvl">${tagsHtml(u)}<div class="rk-bar sm"><i style="width:${u.pct}%"></i></div></div></div><div class="x"><b>${fmtN(u.xp)}</b><small>XP</small></div></button>`).join("");
+  view.innerHTML = page(`<div class="rk"><div class="rk-head"><div class="rk-ttl"><span class="rk-ico">${ic("trophy")}</span><div><h1>Peringkat</h1><p>${d.total} pengguna bersaing</p></div></div><button type="button" class="icon-btn" id="rkInfo" aria-label="Info">${ic("info")}</button></div>
     ${it.length ? `<div class="rk-pod">${pod(r2, 2)}${pod(r1, 1)}${pod(r3, 3)}</div>` : '<div class="state">Belum ada peringkat. Jadilah yang pertama!</div>'}
     ${meCard}
     ${rest ? `<div class="rk-list"><h3>Peringkat 4–${it.length}</h3>${rest}</div>` : ""}</div>`);
   $("#rkInfo").onclick = () => openSheet(`<h3>Cara dapat XP</h3><p style="margin:0 0 14px;color:var(--mute);line-height:1.7">Nonton anime (riwayat): <b>+15 XP</b> per judul.<br>Baca chapter komik: <b>+20 XP</b> (sekali per chapter).<br>Kirim komentar: <b>+20 XP</b>.<br>Komentarmu dapat like: <b>+5 XP</b> per like.<br>Favorit: <b>+3 XP</b>.<br><br>Hanya akun yang masuk dengan Google yang masuk peringkat.</p>`);
   view.onclick = e => { const u = e.target.closest("[data-user]"); if (u) return showUserCard(u.dataset.user); const lg = e.target.closest("[data-login]"); if (lg) openLogin(lg.dataset.login); };
 }
+
+// ---------- toko border (koin) ----------
+const BD_INFO = {
+  1: ["Sakura", "Kelopak sakura jatuh"], 2: ["Torii", "Gerbang merah Jepang"], 3: ["Raijin", "Petir menyambar"], 4: ["Oni", "Tanduk oni merah"],
+  5: ["Kitsune", "Telinga rubah runcing dan ekor berbulu berujung putih"], 6: ["Tsuki", "Bulan sabit dan bintang"], 7: ["Celestial", "Cincin pelangi langit"], 8: ["Naga", "Naga zamrud melingkar"],
+  9: ["Kitsune Neon", "Rubah 9 ekor biru-ungu, telinga runcing, topeng Inari, api rubah"], 10: ["Kitsune Emas", "Rubah 9 ekor emas berhalo, topeng Inari, api rubah suci"],
+  11: ["Kitsune Api", "Rubah 9 ekor merah menyala, topeng Inari, api rubah membara"], 12: ["Kitsune Bulan", "Rubah 9 ekor biru es, topeng Inari, api rubah dingin"],
+  13: ["Sakura Hanami", "Lingkaran bunga sakura mekar, kelopak berguguran"], 14: ["Sakura Fubuki", "Badai kelopak sakura berputar mengelilingi avatar"], 15: ["Sakura Ranting", "Ranting sakura berbunga dengan aura merah muda"],
+  16: ["Natal Santa", "Topi Santa, lampu natal berkelip, daun holly, dan salju turun"], 17: ["Natal Rusa", "Tanduk rusa kutub berhias lonceng, kristal salju, dan salju turun"]
+};
+let shopTab = "col";
+const SHOP_GROUPS = [["🎄 Event Natal", "Gratis selama event", [16, 17], "natal"], ["Kitsune", "9 ekor rubah legendaris", [9, 10, 11, 12]], ["Sakura", "Kelopak musim semi", [13, 14, 15]]];
+async function shopView() {
+  const p = readProf();
+  loading();
+  // lihat-lihat tidak perlu login; beli & redeem butuh akun Google
+  let w = p.google ? await apiPost("/api/wallet", { uid: p.id }) : { ...(await api("/api/shop")), coins: 0, owned: [] };
+  const needIn = () => { openLogin("membeli border & koin"); };
+  const lv = p.lv || 1, owner = !!p.owner;
+  let cur = Number.isInteger(p.bd) ? p.bd : -1;
+  const sample = i => avatarHtml({ name: p.name, avatar: p.avatar, lv, bd: i }, "xl");
+  const has = i => owner || w.owned.includes(i);
+  const rankOpen = i => owner || lv >= FX.BORDER_MIN[i];
+  const coin = n => `<span class="sc"><i></i>${fmtN(n)}</span>`;
+  const card = (i, state, foot) => `<div class="shop-it g${i} ${state}">
+    <div class="si-stage"><span class="si-glow"></span>${sample(i)}${cur === i ? '<em class="si-tag on">Dipakai</em>' : state === "owned" ? '<em class="si-tag">Dimiliki</em>' : state === "lock" ? '<em class="si-tag lk">Terkunci</em>' : ""}</div>
+    <div class="si-info"><b>${BD_INFO[i][0]}</b><small>${BD_INFO[i][1]}</small></div><div class="si-foot">${foot}</div></div>`;
+  const useBtn = i => `<button type="button" class="btn ${cur === i ? "" : "ghost"}" data-use="${i}" ${cur === i ? "disabled" : ""}>${cur === i ? "Sedang dipakai" : "Pakai"}</button>`;
+  const draw = () => {
+    let html = "";
+    if (shopTab === "col") html = SHOP_GROUPS.map(([t, sub, ids, ev]) => {
+      const E = ev && w.events?.[ev], on = !!E?.active, list = ids.filter(i => w.shop[i]);
+      if (ev && !on && !list.some(has)) return "";
+      const foot = i => has(i) ? useBtn(i) : w.shop[i].event ? (on ? `<button type="button" class="btn claim" data-buy="${i}">Klaim gratis</button>` : '<span class="lvneed">Event berakhir</span>') : `<button type="button" class="btn buy" data-buy="${i}">${coin(w.shop[i].price)}<span>Beli</span></button>`;
+      return `<section class="shop-sec"><div class="shop-h"><h2>${t}</h2><span>${sub}</span></div>${ev && on ? `<div class="shop-ev"><span>🎁</span><div>Border event gratis untuk semua!<small>Klaim sebelum ${esc(E.endText)}. Yang sudah diklaim tetap jadi milikmu selamanya.</small></div></div>` : ""}<div class="shop-grid">${list.map(i => card(i, has(i) ? "owned" : "", foot(i))).join("")}</div></section>`;
+    }).join("");
+    else if (shopTab === "rank") html = `<section class="shop-sec"><div class="shop-h"><h2>Border Rank</h2><span>Terbuka otomatis saat naik level</span></div><div class="shop-grid">${[1, 2, 3, 4, 5, 6, 7, 8].map(i => card(i, rankOpen(i) ? "owned" : "lock", rankOpen(i) ? useBtn(i) : `<span class="lvneed">Butuh Level ${FX.BORDER_MIN[i]}</span>`)).join("")}</div></section>`;
+    else {
+      const mine = [...[1, 2, 3, 4, 5, 6, 7, 8].filter(rankOpen), ...Object.keys(w.shop).map(Number).filter(has)];
+      html = `<section class="shop-sec"><div class="shop-h"><h2>Koleksimu</h2><span>${mine.length} border</span></div>${mine.length ? `<div class="shop-grid">${mine.map(i => card(i, "owned", useBtn(i))).join("")}</div>` : '<div class="state">Belum punya border.</div>'}${cur >= 0 ? '<button type="button" class="btn ghost shop-off" data-use="-1">Lepas border (otomatis)</button>' : ""}</section>`;
+    }
+    $("#shopBody").innerHTML = html;
+    const cb = $("#shopCoin"); if (cb) cb.textContent = fmtN(w.coins);
+    $$(".shop-tabs button").forEach(b => b.classList.toggle("on", b.dataset.t === shopTab));
+    requestAnimationFrame(() => { const ind = $(".shop-tabs .tab-ind"), on = $(".shop-tabs .on"); if (ind && on) { ind.style.width = on.offsetWidth + "px"; ind.style.transform = `translateX(${on.offsetLeft}px)`; } });
+  };
+  view.innerHTML = page(`<div class="shop">
+    <div class="shop-hero"><div class="sh-l"><small>Border Avatar</small><h1>Toko Border</h1><p>Pilih gaya avatar yang paling kamu banget.</p></div>
+      <div class="sh-r">${p.google ? `<div class="sh-bal"><small>Saldo koin</small><div class="coin-big"><i></i><b id="shopCoin">${fmtN(w.coins)}</b></div></div>` : `<button type="button" class="btn" id="shopIn">Masuk untuk membeli</button>`}</div></div>
+    <form class="rdm" id="rdmForm"><span class="rdm-ic">${ic("sticker")}</span><input id="rdmCode" placeholder="Punya kode redeem?" maxlength="40" autocomplete="off" aria-label="Kode redeem"><button class="btn">Tukar</button></form>
+    <div class="shop-tabs"><span class="tab-ind"></span>${[["col", "Koleksi"], ["rank", "Rank"], ["own", "Punya"]].map(([k, l]) => `<button type="button" data-t="${k}">${l}</button>`).join("")}</div>
+    <div id="shopBody"></div></div>`);
+  draw();
+  const si = $("#shopIn"); if (si) si.onclick = needIn;
+  $(".shop-tabs").onclick = e => { const b = e.target.closest("[data-t]"); if (b) { shopTab = b.dataset.t; draw(); } };
+  $("#rdmForm").onsubmit = async e => {
+    e.preventDefault(); if (!p.google) return needIn(); const code = $("#rdmCode").value.trim(); if (!code) return;
+    try { const r = await apiPost("/api/redeem", { uid: p.id, code }); w = r; $("#rdmCode").value = ""; toast(`+${fmtN(r.gained)} koin!`); draw(); } catch (er) { toast(er.message); }
+  };
+  $("#shopBody").onclick = async e => {
+    const buy = e.target.closest("[data-buy]"), use = e.target.closest("[data-use]");
+    if ((buy || use) && !p.google) return needIn();
+    if (buy) {
+      const i = +buy.dataset.buy;
+      const free = !!w.shop[i].event;
+      if (!(await askConfirm({ title: free ? `Klaim ${BD_INFO[i][0]}?` : `Beli ${BD_INFO[i][0]}?`, text: free ? "Gratis selama event berlangsung dan jadi milikmu selamanya." : `${fmtN(w.shop[i].price)} koin akan dipakai.`, ok: free ? "Klaim" : "Beli" }))) return;
+      try { w = await apiPost("/api/shop/buy", { uid: p.id, id: i }); toast(free ? "Border diklaim!" : "Border dibeli!"); draw(); } catch (er) { toast(er.message); }
+    } else if (use) {
+      const i = +use.dataset.use, me = readProf();
+      try { const r = await apiPost("/api/profile", { id: me.id, name: me.name, bio: me.bio, avatar: me.avatar, bd: i }); store.set(PROF, { ...readProf(), bd: Number.isInteger(r.bd) ? r.bd : -1 }); renderProfBtn(); cur = Number.isInteger(r.bd) ? r.bd : -1; toast("Border dipakai"); draw(); } catch (er) { toast(er.message); }
+    }
+  };
+}
+
+// ---------- lonceng informasi ----------
+const NSEEN = "rena_notice_seen";
+let notices = [];
+const fmtWhen = ts => { try { return new Date(ts).toLocaleString("id-ID", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }); } catch { return ""; } };
+const linkify = t => esc(t).replace(/(https?:\/\/[^\s<]+)/g, u => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
+const unreadCount = () => { const seen = store.get(NSEEN, 0); return notices.filter(n => n.at > seen).length; };
+function paintBell(ring = false) {
+  const n = unreadCount(), dot = $("#bellN"), btn = $("#bellBtn"); if (!dot || !btn) return;
+  dot.hidden = !n; dot.textContent = n > 9 ? "9+" : String(n);
+  btn.setAttribute("aria-label", n ? `Informasi, ${n} belum dibaca` : "Informasi");
+  if (ring && n) { btn.classList.remove("ring"); void btn.offsetWidth; btn.classList.add("ring"); }
+}
+async function pollNotices() {
+  try {
+    const r = await fetch("/api/notices", { cache: "no-store", signal: AbortSignal.timeout(10000) }), j = await r.json();
+    if (!j?.status || !Array.isArray(j.data)) return;
+    const before = unreadCount(); notices = j.data;
+    // pengunjung baru: hanya informasi 7 hari terakhir yang dihitung belum dibaca
+    if (store.get(NSEEN, null) === null) store.set(NSEEN, Date.now() - 7 * 864e5);
+    paintBell(unreadCount() > before);
+  } catch {}
+}
+function openNotices() {
+  const seen = store.get(NSEEN, 0);
+  const { el } = openSheet(`<div class="nt-sheet"><h3>${ic("bell")} Informasi</h3><div class="nt-list">${notices.length ? notices.map(n => `<div class="nt ${n.at > seen ? "new" : ""}"><div class="nt-h"><span class="nt-k ${esc(n.kind)}">${esc(n.kind)}</span>${n.pin ? '<span class="nt-p">📌 Disematkan</span>' : ""}<b>${esc(n.title)}</b></div><p>${linkify(n.body)}</p><small>${esc(fmtWhen(n.at))}</small></div>`).join("") : '<div class="nt-none">Belum ada informasi.</div>'}</div>
+    <div class="dlg-act"><button type="button" class="btn ghost" id="ntClose">Tutup</button></div></div>`);
+  $("#ntClose", el).onclick = () => el.click();
+  store.set(NSEEN, Math.max(Date.now(), ...notices.map(n => n.at)));
+  paintBell();
+}
+$("#topSearch")?.addEventListener("click", openSearch);
+$("#bellBtn")?.addEventListener("click", async () => { await pollNotices(); openNotices(); });
+pollNotices();
+setInterval(pollNotices, 120000);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") pollNotices(); });
 
 // ---------- panel admin ----------
 async function adminView() {
@@ -1332,15 +1447,92 @@ async function adminView() {
   try { st = await apiPost("/api/admin/stats", { uid: me.id }); }
   catch (e) { view.innerHTML = page(`<div class="state">${esc(e.message)}<br><br><a class="btn" href="#/">Beranda</a></div>`); return; }
   const card2 = (n, l) => `<div class="ad-c"><b>${fmtN(n)}</b><span>${l}</span></div>`;
-  view.innerHTML = page(`<div class="ad"><h1>Admin</h1><p class="ad-sub">Panel owner RENANIME</p>
-    <h3>Pengguna</h3><div class="ad-g">${card2(st.users.google, "Akun Google")}${card2(st.users.guests, "Profil tamu")}${card2(st.users.active7d, "Aktif 7 hari")}${card2(st.users.admins, "Admin")}</div>
-    <h3>Aktivitas</h3><div class="ad-g">${card2(st.activity.comments, "Komentar")}${card2(st.activity.chat, "Pesan chat")}${card2(st.activity.reads, "Chapter dibaca")}${card2(st.activity.favs, "Total favorit")}${card2(st.activity.xp, "Total XP")}</div>
-    <h3>Katalog terindeks</h3><p class="ad-sub">Judul unik yang pernah tampil di situs (bertambah seiring dibuka). Sumbernya scraper, jadi bukan total isi sumber.</p>
-    <div class="ad-g">${card2(st.catalog.anime, "Anime")}${card2(st.catalog.donghua, "Donghua")}${card2(st.catalog.animemovie, "Anime Movie")}${card2(st.catalog.komik, "Komik")}${card2(st.catalog.movie, "Movie / Film")}${card2(st.catalog.toku, "Tokusatsu")}</div>
-    <h3>Atur XP, Level &amp; Badge</h3><p class="ad-sub">${T("a.rolesDesc")}</p>
+  view.innerHTML = page(`<div class="ad"><h1>Panel Admin</h1><p class="ad-sub">Pilih menu untuk mulai mengelola RENANIME.</p>
+    <nav class="ad-tabs" role="tablist"><button type="button" role="tab" data-tab="home" aria-selected="true">Ringkasan</button><button type="button" role="tab" data-tab="user" aria-selected="false">Pengguna</button><button type="button" role="tab" data-tab="coin" aria-selected="false">Koin</button><button type="button" role="tab" data-tab="info" aria-selected="false">Pengumuman</button><button type="button" role="tab" data-tab="db" aria-selected="false">Cadangan</button></nav>
+    <div role="tabpanel" data-pane="home"><section class="ad-box"><h3>Pengguna</h3><p class="ad-sub">Jumlah akun dan yang aktif minggu ini.</p>
+    <div class="ad-g">${card2(st.users.google, "Akun Google")}${card2(st.users.guests, "Profil tamu")}${card2(st.users.active7d, "Aktif 7 hari")}${card2(st.users.admins, "Admin")}</div></section><section class="ad-box"><h3>Aktivitas</h3><p class="ad-sub">Apa yang dilakukan pengguna.</p>
+    <div class="ad-g">${card2(st.activity.comments, "Komentar")}${card2(st.activity.chat, "Pesan chat")}${card2(st.activity.reads, "Chapter dibaca")}${card2(st.activity.favs, "Total favorit")}${card2(st.activity.xp, "Total XP")}</div></section><section class="ad-box"><h3>Katalog</h3><p class="ad-sub">Judul unik yang pernah tampil di situs, bukan total isi sumber.</p>
+    <div class="ad-g">${card2(st.catalog.anime, "Anime")}${card2(st.catalog.donghua, "Donghua")}${card2(st.catalog.animemovie, "Anime Movie")}${card2(st.catalog.komik, "Komik")}${card2(st.catalog.movie, "Movie / Film")}${card2(st.catalog.toku, "Tokusatsu")}</div></section></div>
+    <div role="tabpanel" data-pane="user" hidden><section class="ad-box"><h3>Kelola pengguna</h3><p class="ad-sub">Cari nama, lalu ketuk untuk mengatur XP, level, koin, verifikasi, atau blokir.</p>
     <form class="ad-s" id="adSearch"><input id="adQ" type="search" placeholder="Cari nama pengguna…" maxlength="40" autocomplete="off"><button class="btn" type="submit">Cari</button></form>
-    <div class="ad-list" id="adList"></div></div>`);
+    <div class="ad-list" id="adList"></div></section></div>
+    <div role="tabpanel" data-pane="coin" hidden><section class="ad-box"><h3>Beri koin langsung</h3><p class="ad-sub">Kosongkan @username untuk akunmu sendiri. Angka minus mengurangi.</p>
+    <form class="ad-s" id="adCoinDirect" style="flex-wrap:wrap"><input id="cdDUser" placeholder="@username (kosong = akunku)" maxlength="30" autocomplete="off"><input id="cdDAmt" type="number" inputmode="numeric" placeholder="Jumlah koin" required><button class="btn" type="submit" style="width:100%">Tambah koin</button></form></section><section class="ad-box"><h3>Buat kode redeem</h3><p class="ad-sub">Koin dibagikan ke orang tercepat sesuai jumlah yang kamu tentukan.</p>
+    <form class="ad-s" id="adCode" style="flex-wrap:wrap"><input id="cdCode" placeholder="Kode (kosong = acak)" maxlength="24" autocomplete="off"><input id="cdCoins" type="number" inputmode="numeric" min="1" placeholder="Koin" required><input id="cdMax" type="number" inputmode="numeric" min="1" placeholder="Untuk berapa orang" required>
+      <label class="pv-priv" style="width:100%;margin:6px 0 0"><span><b>Kirim ke Public Chat</b></span><input type="checkbox" id="cdAnn" checked></label><button class="btn" type="submit" style="width:100%">Buat kode</button></form>
+    <div class="ad-list" id="cdList"></div></section></div>
+    <div role="tabpanel" data-pane="info" hidden><section class="ad-box"><h3>Kirim pengumuman</h3><p class="ad-sub">Muncul di ikon lonceng semua pengguna.</p>
+    <form class="ad-note" id="adNote"><input id="ntTitle" placeholder="Judul informasi" maxlength="80" autocomplete="off" required><textarea id="ntBody" placeholder="Isi informasi (link https:// otomatis bisa diklik)" maxlength="1000" required></textarea>
+      <div class="ad-row2"><select id="ntKind"><option value="info">Info</option><option value="update">Update</option><option value="maintenance">Maintenance</option><option value="promo">Promo</option></select>
+      <label class="pv-priv" style="margin:0"><span><b>Sematkan</b></span><input type="checkbox" id="ntPin"></label></div><button class="btn" type="submit" style="width:100%">Kirim informasi</button></form>
+    <div class="ad-list" id="ntList"></div></section></div>
+    <div role="tabpanel" data-pane="db" hidden><section class="ad-box"><h3>Cadangan database</h3><p class="ad-sub">Otomatis tiap 6 jam bila ada perubahan. Unduh sebelum pindah hosting.</p>
+    <div class="ad-db"><div class="ad-g" id="dbInfo"></div><button type="button" class="btn" id="dbDl" style="width:100%">Unduh DB sekarang (.json)</button>
+      <button type="button" class="btn ghost" id="dbUp" style="width:100%">Pulihkan dari file…</button><input type="file" id="dbFile" accept=".json,application/json" hidden></div>
+    <div class="ad-list" id="dbBk"></div></section></div></div>`);
+  const tabBar = $(".ad-tabs");
+  tabBar.onclick = e => {
+    const t = e.target.closest("[data-tab]"); if (!t) return;
+    for (const b of tabBar.children) b.setAttribute("aria-selected", String(b === t));
+    for (const p of document.querySelectorAll(".ad [data-pane]")) p.hidden = p.dataset.pane !== t.dataset.tab;
+    window.scrollTo(0, 0);
+  };
   const list = $("#adList");
+  const cdList = $("#cdList");
+  const paintCodes = cs => { cdList.innerHTML = cs.map(c => `<div class="ad-u"><div class="m"><b>${esc(c.code)}</b><small>${fmtN(c.coins)} koin · terpakai ${c.used}/${c.max}</small></div><button type="button" class="btn ghost" data-delcode="${esc(c.code)}">Hapus</button></div>`).join("") || '<div class="rel-none">Belum ada kode.</div>'; };
+  const codeCall = async body => { try { paintCodes(await apiPost("/api/admin/code", { uid: me.id, ...body })); } catch (er) { toast(er.message); } };
+  codeCall({ act: "list" });
+  $("#adCode").onsubmit = async e => { e.preventDefault(); await codeCall({ act: "create", code: $("#cdCode").value, coins: $("#cdCoins").value, max: $("#cdMax").value, announce: $("#cdAnn").checked }); $("#cdCode").value = ""; toast("Kode dibuat"); };
+  cdList.onclick = e => { const d = e.target.closest("[data-delcode]"); if (d) codeCall({ act: "delete", code: d.dataset.delcode }); };
+  $("#adCoinDirect").onsubmit = async e => {
+    e.preventDefault();
+    const n = Math.trunc(Number($("#cdDAmt").value)); if (!n) return toast("Isi jumlah koin");
+    try { const r = await apiPost("/api/admin/coins", { uid: me.id, handle: $("#cdDUser").value, amount: n }); toast(`${r.name}: koin sekarang ${fmtN(r.coins)}`); $("#cdDAmt").value = ""; }
+    catch (er) { toast(er.message); }
+  };
+  // --- informasi lonceng ---
+  const ntList = $("#ntList");
+  const paintNotes = ns => { ntList.innerHTML = ns.map(n => `<div class="ad-u"><div class="m"><b>${n.pin ? "📌 " : ""}${esc(n.title)}</b><small>${esc(n.kind)} · ${esc(fmtWhen(n.at))}</small></div><div class="ad-act"><button type="button" class="btn ghost" data-pin="${esc(n.id)}">${n.pin ? "Lepas" : "Sematkan"}</button><button type="button" class="btn ghost" data-delnt="${esc(n.id)}">Hapus</button></div></div>`).join("") || '<div class="rel-none">Belum ada informasi.</div>'; };
+  const noteCall = async body => { try { const r = await apiPost("/api/admin/notice", { uid: me.id, ...body }); paintNotes(r); return true; } catch (er) { toast(er.message); return false; } };
+  noteCall({ act: "list" });
+  $("#adNote").onsubmit = async e => { e.preventDefault(); if (await noteCall({ act: "create", title: $("#ntTitle").value, body: $("#ntBody").value, kind: $("#ntKind").value, pin: $("#ntPin").checked })) { $("#ntTitle").value = ""; $("#ntBody").value = ""; $("#ntPin").checked = false; toast("Informasi terkirim"); pollNotices(); } };
+  ntList.onclick = async e => {
+    const d = e.target.closest("[data-delnt]"), p = e.target.closest("[data-pin]");
+    if (p) { await noteCall({ act: "pin", id: p.dataset.pin }); pollNotices(); }
+    else if (d && await askConfirm({ title: "Hapus informasi", text: "Informasi ini akan hilang dari lonceng semua pengguna.", ok: "Hapus", cancel: "Batal" })) { await noteCall({ act: "delete", id: d.dataset.delnt }); pollNotices(); }
+  };
+  // --- database ---
+  const fmtBytes = n => n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
+  async function dlDb(name = "") {
+    const me2 = readProf();
+    try {
+      const r = await fetch("/api/admin/db/download", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: me2.key, token: me2.token, uid: me.id, name }) });
+      if (!r.ok) { const j = await r.json().catch(() => null); throw new Error(j?.message || "Gagal mengunduh DB"); }
+      const blob = await r.blob(), a = document.createElement("a");
+      a.href = URL.createObjectURL(blob); a.download = /filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") || "")?.[1] || "renanime-db.json";
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      toast("DB diunduh");
+    } catch (er) { toast(er.message); }
+  }
+  async function loadDb() {
+    try {
+      const i = await apiPost("/api/admin/db/info", { uid: me.id });
+      $("#dbInfo").innerHTML = card2(i.users, "Profil") + card2(i.comments, "Komentar") + card2(i.notices, "Informasi") + `<div class="ad-c"><b>${fmtBytes(i.size)}</b><span>Ukuran DB</span></div>`;
+      $("#dbBk").innerHTML = i.backups.map(b => `<div class="ad-u"><div class="m"><b>${esc(b.name)}</b><small>${esc(fmtWhen(b.at))} · ${fmtBytes(b.size)}</small></div><button type="button" class="btn ghost" data-bk="${esc(b.name)}">Unduh</button></div>`).join("") || '<div class="rel-none">Backup otomatis pertama muncul beberapa detik setelah server jalan.</div>';
+    } catch (er) { $("#dbBk").innerHTML = `<div class="rel-none">${esc(er.message)}</div>`; }
+  }
+  loadDb();
+  $("#dbDl").onclick = () => dlDb();
+  $("#dbBk").onclick = e => { const b = e.target.closest("[data-bk]"); if (b) dlDb(b.dataset.bk); };
+  $("#dbUp").onclick = () => $("#dbFile").click();
+  $("#dbFile").onchange = async e => {
+    const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+    let data; try { data = JSON.parse(await f.text()); } catch { return toast("File bukan JSON yang valid"); }
+    if (!data || typeof data.users !== "object") return toast("File bukan DB Renanime");
+    if (!await askConfirm({ title: "Pulihkan DB", text: "Semua data sekarang akan diganti isi file ini. Backup otomatis dibuat dulu sebelum ditimpa.", ok: "Pulihkan", cancel: "Batal" })) return;
+    try { const r = await apiPost("/api/admin/db/restore", { uid: me.id, data }); toast(`DB dipulihkan: ${fmtN(r.users)} profil`); loadDb(); noteCall({ act: "list" }); pollNotices(); }
+    catch (er) { toast(er.message); }
+  };
   async function load(q = "") {
     list.innerHTML = '<div class="rel-none">Memuat…</div>';
     try {
@@ -1357,6 +1549,9 @@ async function adminView() {
       <label class="fld"><span>Tambah / kurangi XP (boleh minus)</span><input id="adXp" type="number" inputmode="numeric" placeholder="mis. 500 atau -200"></label>
       <label class="fld"><span>Atur ke level</span><input id="adLv" type="number" inputmode="numeric" min="1" placeholder="mis. 25"></label>
       <div class="dlg-act" style="flex-wrap:wrap"><button type="button" class="btn" id="adAdd">Tambah XP</button><button type="button" class="btn" id="adSet">Set level</button></div>
+      <p class="ad-sec">Koin (punya ${fmtN(u.coins || 0)})</p>
+      <label class="fld"><input id="adCoin" type="number" inputmode="numeric" placeholder="Tambah / kurangi koin, mis. 500 atau -100"></label>
+      <button type="button" class="btn" id="adCoinGo" style="width:100%;margin-bottom:6px">Beri koin</button>
       <p class="ad-sec">${T("a.tools")}</p>
       <div class="ad-roles">
         <button type="button" class="ad-role ${u.verified || u.owner ? "on" : ""}" id="adVer" ${u.owner ? "disabled" : ""}><span>${T("a.verified")}</span><i>${u.verified || u.owner ? T("a.on") : T("a.off")}</i></button>
@@ -1375,6 +1570,10 @@ async function adminView() {
     const role = async (r, v) => {
       try { await apiPost("/api/admin/role", { uid: me.id, target: u.id, role: r, value: v }); toast(T("a.saved")); close(); load($("#adQ").value.trim()); }
       catch (er) { toast(er.message); }
+    };
+    $("#adCoinGo", el).onclick = async () => {
+      const n = Math.trunc(Number($("#adCoin", el).value)); if (!n) return toast("Isi jumlah koin");
+      try { const r = await apiPost("/api/admin/coins", { uid: me.id, target: u.id, amount: n }); toast(`Koin sekarang ${fmtN(r.coins)}`); close(); load($("#adQ").value.trim()); } catch (er) { toast(er.message); }
     };
     $("#adVer", el).onclick = () => role("verified", !u.verified);
     const ask = (text, ok) => askConfirm({ title: u.name, text, ok: ok || T("a.confirm"), cancel: T("e.cancel") });
@@ -1397,6 +1596,9 @@ async function adminView() {
 // =====================================================================
 const T = (k, v) => FX.t(k, v);
 const nameHtml = u => `${esc(u?.name)}${FX.badge(u)}`;
+// pil level beranimasi; dipakai di semua tempat nama tampil
+const lvTag = (u, extra = "sm") => { const lv = u?.level || u?.lv || 1; return FX.lvPill(lv, FX.fxTier({ lv, fx: u?.fx }), extra); };
+const tagsHtml = u => `<span class="utags">${lvTag(u)}</span>`;
 const numOfId = id => { let h = 7; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) % 90000000; return 10000000 + h; };
 const monthsSince = ts => ts ? Math.max(0, Math.floor((Date.now() - ts) / 2629800000)) : 0;
 // simpan info peran/level terbaru ke profil lokal (untuk cincin di header & tautan Admin)
@@ -1436,7 +1638,7 @@ function profilePage(u, self) {
     : `<div class="empty">${ic("history")}<p>${T("p.noHist")}</p><a class="btn" href="#/">Cari anime</a></div>`;
   const body = () => {
     if (pfTab === "cm") return cmList(recent);
-    if (pfTab === "hist") return self ? selfHist() : (hist.length ? pfWide(hist, pubHref, true) : `<div class="empty"><p>${T("p.noHist")}</p></div>`);
+    if (pfTab === "hist") return self ? selfHist() : (u.histPublic === false ? `<div class="empty"><p>${T("p.histHidden")}</p></div>` : hist.length ? pfWide(hist, pubHref, true) : `<div class="empty"><p>${T("p.noHist")}</p></div>`);
     const parts = [];
     if (recent.length) parts.push(sec(T("p.tabComments"), cmList(recent.slice(0, 3))));
     if (hist.length) parts.push(sec(T("p.tabHistory"), pfWide(hist.slice(0, 9), histHrefOf, true)));
@@ -1445,16 +1647,16 @@ function profilePage(u, self) {
   };
   const avatar = avatarHtml({ name: u.name, avatar: u.avatar, lv, bd: u.bd }, "hero");
   view.innerHTML = `<div class="pf t${tier}">
-    ${pfBar(self ? `<a class="pf-set" href="#/setting">${T("p.setting")}</a>` : "<span></span>")}
+    ${pfBar(self ? `<a class="pf-set pf-gear" href="#/setting" aria-label="${T("p.setting")}" title="${T("p.setting")}">${ic("gear")}</a>` : "<span></span>")}
     <div class="pf-hero">
       <div class="pf-av">${FX.fxHero(avatar, tier)}${self ? `<button type="button" class="pf-cam" id="pfCam" aria-label="${T("e.change")}">${ic("camera")}</button>` : ""}</div>
-      <h1 class="pf-name"><span>${nameHtml(u)}</span><small>#${u.num || numOfId(u.id)}</small></h1>
-      <div class="pf-tags">${FX.lvPill(lv, FX.tierOf(lv))}${u.owner ? FX.ownerChip(u) : ""}${u.banned ? `<span class="ban-chip">${T("b.banned")}</span>` : ""}</div>
+      <div class="pf-identity"><h1 class="pf-name"><span>${nameHtml(u)}</span><small>#${u.num || numOfId(u.id)}</small></h1>${u.handle ? `<p class="pf-handle">@${esc(u.handle)}</p>` : ""}
+      <div class="pf-tags">${FX.lvPill(lv, FX.tierOf(lv))}${u.owner ? FX.ownerChip(u) : ""}${u.banned ? `<span class="ban-chip">${T("b.banned")}</span>` : ""}</div></div>
       <p class="pf-tt">${T("title." + FX.tierOf(lv))}${u.rank ? ` · <a href="#/ranking">#${u.rank}</a>` : ""}</p>
       ${u.bio ? `<p class="pf-bio">${esc(u.bio)}</p>` : ""}
     </div>
     <div class="pf-stats"><div><b>${fmtN(u.xp || 0)}</b><span>${T("p.exp")}</span></div><div><b>${fmtN(u.comments || 0)}</b><span>${T("p.comments")}</span></div><div><b>${monthsSince(u.joined)}</b><span>${T("p.months")}</span></div><div><b>${favs.length}</b><span>${T("p.fav")}</span></div></div>
-    ${self ? `<div class="pf-act"><button type="button" class="pf-pill" id="pfEdit">${ic("edit")}<span>${T("p.edit")}</span></button></div>` : ""}
+    ${self ? `<div class="pf-act"><button type="button" class="pf-pill" id="pfEdit">${ic("edit")}<span>${T("p.edit")}</span></button><a class="pf-pill" href="#/border"><span>Border &amp; koin</span></a></div>` : ""}
     <div class="pf-tabs">${[["all", T("p.all")], ["cm", T("p.tabComments")], ["hist", T("p.tabHistory")]].map(([k, l]) => `<button type="button" data-pt="${k}" class="${pfTab === k ? "on" : ""}">${l}</button>`).join("")}</div>
     <div class="pf-body" id="pfBody">${body()}</div></div>`;
   $("#pfBack").onclick = goBack;
@@ -1477,15 +1679,20 @@ function profilePage(u, self) {
 }
 
 async function profileView() {
-  loading();
   const p = readProf();
+  if (!p.google) {
+    view.innerHTML = page(`<div class="guest-prof"><span class="gp-ic">${ic("user")}</span><h2>Belum masuk</h2><p>Kamu sedang memakai mode tamu, jadi belum punya profil. Masuk dengan Google untuk punya profil, XP &amp; peringkat, komentar, dan chat dengan teman.</p><div class="g-slot" id="gpSlot"></div><div class="gp-links"><a class="btn ghost" href="#/favorit">Favorit</a><a class="btn ghost" href="#/setting">Pengaturan</a></div></div>`);
+    mountGoogleBtn($("#gpSlot"), () => {});
+    return;
+  }
+  loading();
   let r = null; try { r = await api(`/api/profile?id=${enc(p.id)}`); } catch {}
   learnMe(r);
   const lv = r?.level || 1;
   profilePage({
     ...(r || {}), id: p.id, num: r?.num, name: p.name, bio: p.bio, avatar: p.avatar, joined: r?.joined || p.created,
     level: lv, lv, xp: r?.xp || 0, comments: r?.comments || 0, likes: r?.likes || 0, recent: r?.recent || [],
-    verified: !!r?.verified, owner: !!r?.owner, fx: Number.isInteger(r?.fx) ? r.fx : -1, hist: readHist(), favs: readFav()
+    verified: !!r?.verified, owner: !!r?.owner, fx: Number.isInteger(r?.fx) ? r.fx : -1, hist: readHist(), favs: readFav(), histPublic: !!r?.histPublic
   }, true);
 }
 
@@ -1509,12 +1716,21 @@ async function settingsView() {
     ${pfBar(`<h2 class="st-ttl">${T("s.title")}</h2><span></span>`)}
     <section class="st-card st-me"><div class="st-av">${avatarHtml(me, "md")}</div><div class="st-mi"><b>${nameHtml(user)}</b><span>${FX.lvPill(lv, FX.tierOf(lv))}</span></div><button type="button" class="pf-pill sm" id="stEdit">${T("p.edit")}</button></section>
     <section class="st-card"><h3>${T("s.lang")}</h3><p>${T("s.langDesc")}</p><div class="st-opts">${Object.entries(FX.LANGS).map(([k, n]) => `<button type="button" class="st-opt ${FX.lang === k ? "on" : ""}" data-lang="${k}"><span>${n}</span>${FX.lang === k ? ic("check") : ""}</button>`).join("")}</div></section>
-    <section class="st-card"><h3>${T("s.bd")}</h3><p>${T("s.bdDesc")}</p>${p.google || owner ? "" : `<p class="st-note">${T("s.fxNeedLogin")}</p>`}<div class="bd-grid">${bdTiles}</div></section>
-    <section class="st-card"><h3>${T("s.fx")}</h3><p>${T("s.fxDesc")}</p>${p.google || owner ? "" : `<p class="st-note">${T("s.fxNeedLogin")}</p>`}<div class="fx-list">${rows}</div></section>
+    <section class="st-card"><h3>${T("s.hist")}</h3><p>${T("s.histDesc")}</p><div class="st-btns"><a class="btn ghost" href="#/riwayat">${ic("history")}${T("s.histOpen")}</a></div>
+      <label class="pv-priv" style="margin:14px 0 0"><span><b>${T("p.histPub")}</b><small>${T("p.histPubDesc")}</small></span><input type="checkbox" id="histPub" ${r?.histPublic ? "checked" : ""}></label></section>
     <section class="st-card"><h3>${T("s.account")}</h3><div class="st-btns">${p.google ? `${p.admin ? `<a class="btn ghost" href="#/admin">${T("s.admin")}</a>` : ""}<button type="button" class="btn ghost" id="stOut">${T("s.logout")}</button>` : `<button type="button" class="btn" id="stIn">${T("s.login")}</button>`}</div></section>
     <section class="st-card st-ab"><h3>${T("s.about")}</h3><p>${T("s.data")}</p></section></div>`;
   $("#pfBack").onclick = goBack;
   $("#stEdit").onclick = editProfile;
+  const hp = $("#histPub");
+  if (hp) hp.onchange = async () => {
+    const on = hp.checked;
+    try {
+      await apiPost("/api/profile", { id: p.id, name: p.name, bio: p.bio, avatar: p.avatar, histPublic: on });
+      store.set(PROF, { ...readProf(), synced: true }); pushLists(true);
+      toast(on ? T("p.histPubOn") : T("p.histPubOff"));
+    } catch (er) { hp.checked = !on; toast(er.message); }
+  };
   if ($("#stIn")) $("#stIn").onclick = () => openLogin("");
   if ($("#stOut")) $("#stOut").onclick = logout;
   $$(".st-opt").forEach(b => b.onclick = () => { FX.setLang(b.dataset.lang); toast(T("s.langSaved")); settingsView(); });
@@ -1650,7 +1866,7 @@ async function bacaView(slug, chSlug) {
   document.title = `${title} - ReNaNIME`;
   const nav = `<div class="kr-nav">${prev ? `<a class="btn ghost" href="${go(prev)}">${ic("chev-l")}Sebelumnya</a>` : `<span></span>`}${next ? `<a class="btn" href="${go(next)}">Berikutnya${ic("chev-r")}</a>` : `<a class="btn ghost" href="#/kdetail/${enc(slug)}">Selesai</a>`}</div>`;
   view.innerHTML = `<div class="kr ui" id="kr">
-    <div class="kr-bar"><a class="icon-btn" href="#/kdetail/${enc(slug)}" aria-label="Kembali">${ic("arrow-l")}</a><b>${esc(title)}</b></div>
+    <div class="kr-bar"><a class="icon-btn" href="#/kdetail/${enc(slug)}" aria-label="Kembali ke detail">${ic("arrow-l")}</a><a class="icon-btn" href="#/" aria-label="Ke beranda">${ic("home")}</a><b>${esc(title)}</b></div>
     <div class="kr-pages" id="krPages">${c.panels.map((p, n) => `<img src="${esc(kimg(p.url))}" alt="Halaman ${p.index}" loading="${n < 3 ? "eager" : "lazy"}">`).join("")}</div>${nav}
     <div class="kr-dock">${prev ? `<a class="icon-btn" href="${go(prev)}" aria-label="Chapter sebelumnya">${ic("chev-l")}</a>` : `<span class="icon-btn off"></span>`}
       <button type="button" class="btn ghost kr-pick" id="krPick">${esc(title)}${chs.length ? ` · ${i + 1 > 0 ? chs.length - i : "?"}/${chs.length}` : ""}</button>
@@ -1679,50 +1895,8 @@ async function bacaView(slug, chSlug) {
 
 // ---------- chat publik ----------
 let chatTimer = 0;
-async function chatView() {
-  clearInterval(chatTimer);
-  view.innerHTML = `<div class="chat-full">
-    <div class="ch-top"><button type="button" class="icon-btn" id="chBack" aria-label="Kembali">${ic("arrow-l")}</button>
-      <div class="ch-ttl"><h2>Public Chat</h2><small>Sebagai <b>${esc(readProf().name)}</b> · <a href="#/profil">ubah profil</a></small></div></div>
-    <div class="ch-list" id="chList"><div class="rel-none">Memuat chat…</div></div>
-    <div class="stk-tray" id="stkTray" hidden>
-      <form class="stk-sf" id="stkSf"><button type="button" class="icon-btn" id="stkBack" aria-label="Kembali" hidden>${ic("arrow-l")}</button><input id="stkQ2" type="search" placeholder="Cari stiker…" maxlength="60" autocomplete="off"><button class="btn" type="submit">Cari</button></form>
-      <div id="stkBody"></div></div>
-    <div class="ch-form"><button type="button" class="ch-stkbtn" id="chStk" aria-label="Stiker">${ic("sticker")}</button><textarea id="chText" rows="1" maxlength="300" placeholder="Tulis pesan…"></textarea><button type="button" class="cm-send" id="chSend" aria-label="Kirim">${ic("send")}</button></div></div>`;
-  $("#chBack").onclick = () => history.length > 1 ? history.back() : (location.hash = "#/");
-  const list = $("#chList"), ta = $("#chText"), me = readProf();
-  let last = 0, first = true, seen = new Set();
-  const timeOf = t => new Date(t).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
-  const row = m => `<div class="ch-m ${m.user.id === me.id ? "mine" : ""}" data-id="${esc(m.id)}">
-    <button type="button" class="cm-av" data-user="${esc(m.user.id)}" aria-label="Lihat profil">${avatarHtml(m.user, "md")}</button>
-    <div class="ch-b ${m.sticker ? "stk" : ""}"><div class="ch-n"><b data-user="${esc(m.user.id)}">${nameHtml(m.user)}</b><span>${timeOf(m.at)}</span></div>${m.sticker ? `<img class="ch-stk" loading="lazy" src="${esc(img(m.sticker))}" alt="stiker">` : ""}${m.text ? `<p>${esc(m.text)}</p>` : ""}</div></div>`;
-  async function poll() {
-    if (!document.body.contains(list)) return clearInterval(chatTimer);
-    try {
-      const r = await api(`/api/chat?after=${last}`);
-      const fresh = r.items.filter(m => !seen.has(m.id));
-      if (first) { list.innerHTML = fresh.length ? "" : '<div class="rel-none">Belum ada pesan. Sapa duluan!</div>'; }
-      if (fresh.length) {
-        if (!first) $(".rel-none", list)?.remove();
-        const near = list.scrollHeight - list.scrollTop - list.clientHeight < 120;
-        fresh.forEach(m => { seen.add(m.id); last = Math.max(last, m.at); });
-        list.insertAdjacentHTML("beforeend", fresh.map(row).join(""));
-        if (first || near) list.scrollTop = list.scrollHeight;
-      }
-      first = false;
-    } catch {}
-  }
-  const grow = () => { ta.style.height = "auto"; ta.style.height = Math.min(110, ta.scrollHeight) + "px"; };
-  ta.oninput = grow;
-  if (!me.google) { ta.readOnly = true; ta.placeholder = "Masuk dengan Google untuk ikut chat"; ta.onfocus = () => { ta.blur(); openLogin("chat"); }; }
-  const send = async () => {
-    if (!me.google) return openLogin("chat");
-    const text = ta.value.trim(); if (!text) return;
-    try { await syncProfile(); await apiPost("/api/chat", { uid: me.id, text }); ta.value = ""; grow(); await poll(); list.scrollTop = list.scrollHeight; }
-    catch (e) { profSynced = false; toast(e.message); }
-  };
-  $("#chSend").onclick = send;
-  // ---- tray stiker: cari, tambah, dan kirim, semuanya di satu tempat ----
+// tray stiker (dipakai chat publik & DM): cari, tambah ke Stikerku, dan kirim lewat onPick(url)
+function stickerTray(onPick, me) {
   const tray = $("#stkTray"), sb = $("#stkBody"), sq = $("#stkQ2"), sback = $("#stkBack");
   let lastRes = null, cur = null, mode = "mine";
   const stkBtn = u => `<button type="button" data-send="${esc(u)}"><img loading="lazy" src="${esc(img(u))}" alt="stiker"></button>`;
@@ -1758,11 +1932,102 @@ async function chatView() {
     const pk = e.target.closest("[data-pack]"); if (pk) return showPack(pk.dataset.pack);
     const b = e.target.closest("[data-send]"); if (!b) return;
     if (!me.google) return openLogin("chat");
-    try { await syncProfile(); await apiPost("/api/chat", { uid: me.id, text: "", sticker: b.dataset.send }); tray.hidden = true; await poll(); list.scrollTop = list.scrollHeight; }
+    try { await onPick(b.dataset.send); tray.hidden = true; }
     catch (er) { profSynced = false; toast(er.message); }
   });
+}
+async function chatView() {
+  clearInterval(chatTimer);
+  view.innerHTML = `<div class="chat-full">
+    <div class="ch-top"><button type="button" class="icon-btn" id="chBack" aria-label="Kembali">${ic("arrow-l")}</button>
+      <div class="ch-ttl"><h2>Chat Global</h2></div></div>
+    <div class="ch-list" id="chList"><div class="rel-none">Memuat chat…</div></div>
+    <div class="stk-tray" id="stkTray" hidden>
+      <form class="stk-sf" id="stkSf"><button type="button" class="icon-btn" id="stkBack" aria-label="Kembali" hidden>${ic("arrow-l")}</button><input id="stkQ2" type="search" placeholder="Cari stiker…" maxlength="60" autocomplete="off"><button class="btn" type="submit">Cari</button></form>
+      <div id="stkBody"></div></div>
+    <button type="button" class="ch-down" id="chDown" aria-label="Ke pesan terbaru" hidden>↓</button>
+    <div class="ch-re" id="chRe" hidden><div><b></b><span></span></div><button type="button" aria-label="Batal membalas">×</button></div>
+    <div class="ch-form"><button type="button" class="ch-stkbtn" id="chStk" aria-label="Stiker">${ic("sticker")}</button><textarea id="chText" rows="1" maxlength="300" placeholder="Silakan masukkan pesan…"></textarea><small class="ch-count" id="chCount">0/300</small><button type="button" class="cm-send" id="chSend" aria-label="Kirim">${ic("send")}</button></div></div>`;
+  $("#chBack").onclick = () => history.length > 1 ? history.back() : (location.hash = "#/");
+  const list = $("#chList"), ta = $("#chText"), me = readProf();
+  let last = 0, first = true, seen = new Set();
+  const timeOf = t => new Date(t).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
+  let prev = null;
+  const dayOf = t => new Date(t).toLocaleDateString("id-ID", { weekday: "long", day: "numeric", month: "long" });
+  const row = m => {
+    const newDay = !prev || dayOf(prev.at) !== dayOf(m.at), cont = false;
+    prev = m;
+    return `${newDay ? `<div class="ch-day">${dayOf(m.at)}</div>` : ""}<div class="ch-m ${m.user.id === me.id ? "mine" : ""} ${cont ? "cont" : ""}" data-id="${esc(m.id)}">
+    <button type="button" class="cm-av" data-user="${esc(m.user.id)}" aria-label="Lihat profil">${avatarHtml(m.user, "md")}</button>
+    <div class="ch-col"><div class="ch-b ${m.sticker ? "stk" : ""}">${m.re ? `<button type="button" class="ch-q" data-q="${esc(m.re.id)}"><b>${esc(m.re.name)}</b><span>${esc(m.re.text)}</span></button>` : ""}<div class="ch-n"><b data-user="${esc(m.user.id)}" style="color:hsl(${hueOf(m.user.name)} 85% 80%)">${nameHtml(m.user)}</b><small>#${m.user.num || numOfId(m.user.id)}</small></div><div class="ch-tags">${tagsHtml(m.user)}${m.user.owner ? FX.ownerChip(m.user) : ""}</div>${m.sticker ? `<img class="ch-stk" loading="lazy" src="${esc(img(m.sticker))}" alt="stiker">` : ""}${m.text ? `<p>${esc(m.text)}</p>` : ""}${m.code ? `<div class="ch-code"><span>${m.codeLeft > 0 ? `Sisa ${m.codeLeft} slot` : "Habis"}</span><button type="button" class="btn" data-claim="${esc(m.code)}" ${m.codeLeft > 0 ? "" : "disabled"}>Claim</button></div>` : ""}</div></div><time class="ch-time">${timeOf(m.at)}</time></div>`;
+  };
+  async function poll() {
+    if (!document.body.contains(list)) return clearInterval(chatTimer);
+    try {
+      const r = await api(`/api/chat?after=${last}`);
+      if ((r.gone || []).some(id => seen.has(id))) { // ada pesan dihapus: gambar ulang
+        const top = list.scrollTop; seen.clear(); last = 0; first = true; prev = null; await poll(); list.scrollTop = top; return;
+      }
+      const fresh = r.items.filter(m => !seen.has(m.id));
+      if (first) { list.innerHTML = fresh.length ? "" : '<div class="rel-none">Belum ada pesan. Sapa duluan!</div>'; }
+      if (fresh.length) {
+        if (!first) $(".rel-none", list)?.remove();
+        const near = list.scrollHeight - list.scrollTop - list.clientHeight < 120;
+        fresh.forEach(m => { seen.add(m.id); last = Math.max(last, m.at); });
+        list.insertAdjacentHTML("beforeend", fresh.map(row).join(""));
+        if (first || near) list.scrollTop = list.scrollHeight;
+      }
+      first = false;
+    } catch {}
+  }
+  let replyTo = "";
+  const reBox = $("#chRe"), down = $("#chDown");
+  const setReply = (id, name, text) => {
+    replyTo = id; reBox.hidden = !id;
+    if (id) { $("b", reBox).textContent = `Balas ${name}`; $("span", reBox).textContent = text; ta.focus(); }
+  };
+  $("button", reBox).onclick = () => setReply("");
+  down.onclick = () => list.scrollTo({ top: list.scrollHeight, behavior: "smooth" });
+  list.onscroll = () => { down.hidden = list.scrollHeight - list.scrollTop - list.clientHeight < 240; };
+  const msgMenu = rw => {
+    const bub = $(".ch-b", rw), text = $("p", bub)?.textContent || "", name = $(".ch-n b", rw).textContent;
+    const can = rw.classList.contains("mine") || me.admin;
+    const { el, close } = openSheet(`<div class="ch-menu"><button type="button" class="btn" data-m="re">Balas</button>${text ? '<button type="button" class="btn ghost" data-m="copy">Salin teks</button>' : ""}${can ? '<button type="button" class="btn ghost danger" data-m="del">Hapus pesan</button>' : ""}</div>`);
+    $(".ch-menu", el).onclick = async e => {
+      const act = e.target.closest("[data-m]")?.dataset.m; if (!act) return;
+      close();
+      if (act === "re") return setReply(rw.dataset.id, name, text || "Stiker");
+      if (act === "copy") return navigator.clipboard?.writeText(text).then(() => toast("Teks disalin")).catch(() => toast("Gagal menyalin"));
+      if (!(await askConfirm({ title: "Hapus pesan?", text: "Pesan ini hilang untuk semua orang.", ok: "Hapus" }))) return;
+      try { await apiPost("/api/chat/delete", { uid: me.id, id: rw.dataset.id }); await poll(); } catch (er) { toast(er.message); }
+    };
+  };
+  const grow = () => { ta.style.height = "auto"; ta.style.height = Math.min(110, ta.scrollHeight) + "px"; };
+  ta.oninput = () => { grow(); $("#chCount").textContent = `${ta.value.length}/300`; };
+  if (!me.google) { ta.readOnly = true; ta.placeholder = "Masuk dengan Google untuk ikut chat"; ta.onfocus = () => { ta.blur(); openLogin("chat"); }; }
+  const send = async () => {
+    if (!me.google) return openLogin("chat");
+    const text = ta.value.trim(); if (!text) return;
+    try { await syncProfile(); await apiPost("/api/chat", { uid: me.id, text, replyTo }); ta.value = ""; setReply(""); ta.oninput(); await poll(); list.scrollTop = list.scrollHeight; }
+    catch (e) { profSynced = false; toast(e.message); }
+  };
+  $("#chSend").onclick = send;
+  stickerTray(async url => { await syncProfile(); await apiPost("/api/chat", { uid: me.id, text: "", sticker: url }); await poll(); list.scrollTop = list.scrollHeight; }, me);
   ta.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
-  list.addEventListener("click", e => { const u = e.target.closest("[data-user]"); if (u) showUserCard(u.dataset.user); });
+  list.addEventListener("click", async e => {
+    const cl = e.target.closest("[data-claim]");
+    if (cl) {
+      if (!me.google) return openLogin("klaim koin");
+      try { const r = await apiPost("/api/redeem", { uid: me.id, code: cl.dataset.claim }); toast(`+${fmtN(r.gained)} koin! Total ${fmtN(r.coins)}`); cl.disabled = true; cl.previousElementSibling.textContent = r.left > 0 ? `Sisa ${r.left} slot` : "Habis"; }
+      catch (er) { toast(er.message); if (/habis/i.test(er.message)) cl.disabled = true; }
+      return;
+    }
+    const u = e.target.closest("[data-user]"); if (u) return showUserCard(u.dataset.user);
+    const q = e.target.closest("[data-q]");
+    if (q) { const t = $(`.ch-m[data-id="${CSS.escape(q.dataset.q)}"]`, list); if (t) { t.scrollIntoView({ block: "center", behavior: "smooth" }); t.classList.add("hit"); setTimeout(() => t.classList.remove("hit"), 1200); } return; }
+    const bub = !e.target.closest("a,button") && e.target.closest(".ch-b"), rw = bub && bub.closest(".ch-m");
+    if (rw && me.google) msgMenu(rw);
+  });
   await poll();
   chatTimer = setInterval(poll, 3000);
 }
@@ -1773,47 +2038,190 @@ const needLogin = () => {
   view.innerHTML = page(`<div class="state">Masuk dengan Google dulu untuk berteman dan chat.<br><br><button type="button" class="btn" id="soIn">Masuk dengan Google</button></div>`);
   $("#soIn").onclick = () => openLogin("berteman dan chat");
 };
+// ---------- teman, DM ala Instagram, story teks, afinitas (sistem ACC) ----------
+const STORY_BGS = 8;
+const hhmm = t => new Date(t).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
+const dayLabel = t => {
+  const d = new Date(t), same = (a, b) => a.toDateString() === b.toDateString();
+  return `${same(d, new Date()) ? "Hari ini" : same(d, new Date(Date.now() - 864e5)) ? "Kemarin" : d.toLocaleDateString("id-ID", { day: "numeric", month: "short" })} ${hhmm(t)}`;
+};
+const storyTime = t => { const m = Math.floor((Date.now() - t) / 60000); return m < 1 ? "baru saja" : m < 60 ? `${m} mnt` : m < 1440 ? `${Math.floor(m / 60)} j` : `${Math.floor(m / 1440)} h`; };
+
+// ---------- note (24 jam) ala IG / TikTok ----------
+function openNote(g, done) {
+  const n = g.items.at(-1); if (!n) return;
+  if (!g.me && !n.seen) { n.seen = true; social("storyview", { id: n.id }).catch(() => {}); }
+  const { el, close } = openSheet(`<div class="nt-view">${avatarHtml({ ...g.user, bd: 0 }, "xl nob")}<b>${nameHtml(g.user)}</b><p>${esc(n.text)}</p><small>${storyTime(n.at)}</small>
+    <form id="ntRe"><input id="ntTx" maxlength="400" placeholder="Balas note…" autocomplete="off" aria-label="Balasan"><button class="btn">Kirim</button></form></div>`);
+  $("#ntRe", el).onsubmit = async e => {
+    e.preventDefault(); const t = $("#ntTx", el).value.trim(); if (!t) return;
+    try { await social("send", { to: g.user.id, text: `Membalas note "${n.text}": ${t}` }); toast("Balasan terkirim"); close(); done?.(); } catch (er) { toast(er.message); }
+  };
+}
+function openNoteComposer(mine, done) {
+  const cur = mine?.items.at(-1);
+  const { el, close } = openSheet(`<h3>${cur ? "Ganti note" : "Note baru"}</h3><form class="nt-view" id="ntF"><input id="ntNew" maxlength="60" placeholder="Bagikan pikiranmu…" autocomplete="off" aria-label="Isi note" value="${esc(cur?.text || "")}">
+    <small>Maksimal 60 karakter, hilang setelah 24 jam, terlihat oleh teman.</small><button class="btn">Bagikan</button>${cur ? '<button type="button" class="btn ghost" id="ntDel">Hapus note</button>' : ""}</form>`);
+  const run = async (act, body, msg) => { try { await social(act, body); toast(msg); close(); done?.(); } catch (er) { toast(er.message); } };
+  $("#ntF", el).onsubmit = e => { e.preventDefault(); const text = $("#ntNew", el).value.trim(); if (text) run("storyadd", { text }, "Note dibagikan"); };
+  const d = $("#ntDel", el); if (d) d.onclick = () => run("storydel", { id: cur.id }, "Note dihapus");
+}
+
+// daftar pesan ala Instagram: baris story di atas, lalu percakapan terbaru
 async function friendsView() {
   if (!readProf().google) return needLogin();
   loading();
-  const d = await social("state");
+  const [d, sg] = await Promise.all([social("state"), social("stories").catch(() => ({ groups: [] }))]);
   if (location.hash !== "#/teman") return;
-  const row = (u, btns) => `<div class="fr-row">${avatarHtml(u, "md")}<div><b>${nameHtml(u)}</b><small>@${esc(u.handle)}</small></div>${btns}</div>`;
-  const btn = (act, u, label, cls = "") => `<button type="button" class="btn ${cls}" data-act="${act}" data-id="${esc(u.id)}">${label}</button>`;
-  view.innerHTML = page(`<h1>Teman</h1><p class="mute">Username kamu: <b>@${esc(readProf().handle)}</b></p>
-    <form class="fr-add" id="frAdd"><input id="frH" placeholder="Username teman" autocomplete="off" aria-label="Username teman"><button class="btn">Tambah</button></form>
-    ${d.requests.length ? `<h3>Permintaan masuk</h3>${d.requests.map(u => row(u, btn("accept", u, "Terima") + btn("reject", u, "Tolak", "ghost"))).join("")}` : ""}
-    <h3>Daftar teman</h3>${d.friends.map(u => row(u, `<a class="btn" href="#/dm/${enc(u.id)}">Chat</a>` + btn("remove", u, "Hapus", "ghost"))).join("") || '<p class="mute">Belum ada teman. Tambahkan lewat username.</p>'}`);
+  let groups = sg.groups || [];
+  const me = readProf(), gOf = id => groups.find(g => g.user.id === id && g.items.length);
+  view.innerHTML = page(`<div class="ig-top"><h1>Pesan</h1><span>@${esc(me.handle)}</span></div>
+    <div id="igBody"></div>
+    <details class="ig-addbox"><summary>Tambah teman</summary><form class="fr-add" id="frAdd"><input id="frH" placeholder="Username teman" autocomplete="off" aria-label="Username teman"><button class="btn">Tambah</button></form></details>`);
+  const paint = () => {
+    const mine = groups.find(g => g.me), others = groups.filter(g => !g.me && g.items.length);
+    const note = (g, u, label, attr) => { const t = g?.items.at(-1)?.text; return `<button type="button" class="nt-it" ${attr}><span class="nt-bub${t ? "" : " empty"}"><span>${t ? esc(t) : "Note…"}</span></span>${avatarHtml({ ...u, bd: 0 }, "md nob")}<small>${label}</small>${attr === "data-own" && t ? '<i class="nt-x" data-ndel aria-label="Hapus note">×</i>' : ""}</button>`; };
+    const tray = `<div class="nt-tray">${note(mine, me, "Note kamu", "data-own")}${others.map(g => note(g, g.user, esc(g.user.name), `data-sg="${esc(g.user.id)}"`)).join("")}</div>`;
+    const prevTxt = f => !f.last ? "Mulai chat" : (f.last.mine && !f.last.sys ? "Kamu: " : "") + f.last.text;
+    const row = f => { const gs = gOf(f.id); return `<a class="ig-row${f.unread ? " unread" : ""}" href="#/dm/${enc(f.id)}"><span class="ig-av${gs ? (gs.unseen ? " new" : " seen") : ""}">${avatarHtml({ ...f, bd: 0 }, "md nob")}</span><span class="ig-mid"><b>${nameHtml(f)}</b><small>${esc(prevTxt(f))}${f.last ? ` · ${storyTime(f.last.at)}` : ""}</small></span>${f.unread ? `<i class="ig-dot">${f.unread > 9 ? "9+" : f.unread}</i>` : `<span class="ig-lv lv${Math.min(8, f.af.lv)}">${ic("heart-fill")}${f.af.lv}</span>`}</a>`; };
+    const req = d.requests.length ? `<div class="ig-sec"><b>Permintaan pertemanan</b><span>${d.requests.length}</span></div>${d.requests.map(u => `<div class="fr-row">${avatarHtml(u, "md")}<div><b>${nameHtml(u)}</b><small>@${esc(u.handle)}</small></div><button type="button" class="btn" data-act="accept" data-id="${esc(u.id)}">Terima</button><button type="button" class="btn ghost" data-act="reject" data-id="${esc(u.id)}">Tolak</button></div>`).join("")}` : "";
+    $("#igBody").innerHTML = tray + req + `<div class="ig-sec"><b>Pesan</b></div><div class="ig-list">${d.friends.map(row).join("") || '<p class="mute">Belum ada teman. Tambahkan lewat username di bawah.</p>'}</div>`;
+  };
+  const refresh = async () => { try { groups = (await social("stories")).groups || []; } catch {} if (location.hash === "#/teman") paint(); };
   const run = async (act, body, msg) => { try { await social(act, body); if (msg) toast(msg); friendsView(); } catch (e) { toast(e.message); } };
-  $("#frAdd").onsubmit = e => { e.preventDefault(); const handle = $("#frH").value.trim(); if (handle) run("add", { handle }, "Permintaan terkirim"); };
-  $$("[data-act]", view).forEach(b => b.onclick = async () => {
-    const act = b.dataset.act;
-    if (act === "remove" && !(await askConfirm({ title: "Hapus teman?", text: "Kalian tidak bisa chat lagi.", ok: "Hapus" }))) return;
-    run(act, { to: b.dataset.id });
+  paint();
+  view.firstElementChild.addEventListener("click", e => {
+    if (location.hash !== "#/teman") return;
+    const own = e.target.closest("[data-own]"), sg = e.target.closest("[data-sg]"), act = e.target.closest("[data-act]");
+    if (e.target.closest("[data-ndel]")) {
+      const n = groups.find(x => x.me)?.items.at(-1);
+      if (n) askConfirm({ title: "Hapus note?", text: "Note ini hilang dari semua temanmu.", ok: "Hapus" }).then(ok => ok && social("storydel", { id: n.id }).then(refresh).catch(er => toast(er.message)));
+      return;
+    }
+    if (own) return openNoteComposer(groups.find(x => x.me), refresh);
+    if (sg) { const g = groups.find(x => x.user.id === sg.dataset.sg); if (g) openNote(g, refresh); return; }
+    if (act) run(act.dataset.act, { to: act.dataset.id });
   });
+  $("#frAdd").onsubmit = e => { e.preventDefault(); const handle = $("#frH").value.trim(); if (handle) run("add", { handle }, "Permintaan terkirim"); };
 }
+// obrolan ala Instagram: gelembung berkelompok, avatar lawan, "Dilihat", pil input
 async function dmView(to) {
   if (!readProf().google) return needLogin();
   loading();
-  const d = await social("messages", { to }), hash = location.hash;
-  view.innerHTML = `<div class="chat-full"><div class="ch-top"><a class="btn ghost" href="#/teman">Kembali</a>${avatarHtml(d.user, "md")}<b>${nameHtml(d.user)}</b></div><div class="dm-list" id="dmList"></div><form class="ch-form" id="dmForm"><input id="dmText" maxlength="500" placeholder="Tulis pesan" autocomplete="off" aria-label="Pesan"><button class="btn">Kirim</button></form></div>`;
-  const box = $("#dmList"); let seen = "";
+  const [d, st] = await Promise.all([social("messages", { to }), social("stories").catch(() => ({ groups: [] }))]), hash = location.hash;
+  let curAf = d.af || null, peerSeen = d.peerSeen || 0;
+  const grp = (st.groups || []).find(g => g.user.id === to && g.items.length);
+  view.innerHTML = `<div class="chat-full igd">
+    <div class="igd-top"><a class="icon-btn" href="#/teman" aria-label="Kembali">${ic("arrow-l")}</a>
+      <a class="igd-who" href="#/user/${enc(to)}"><span class="igd-av${grp ? (grp.unseen ? " new" : " seen") : ""}" id="igAv">${avatarHtml({ ...d.user, bd: 0 }, "md nob")}</span><span class="igd-nm"><b>${nameHtml(d.user)}</b><small>@${esc(d.user.handle)}</small></span></a>
+      <button type="button" class="af-chip" id="afChip" hidden></button></div>
+    <div class="igd-list" id="dmList"></div>
+    <div class="stk-tray" id="stkTray" hidden>
+      <form class="stk-sf" id="stkSf"><button type="button" class="icon-btn" id="stkBack" aria-label="Kembali" hidden>${ic("arrow-l")}</button><input id="stkQ2" type="search" placeholder="Cari stiker…" maxlength="60" autocomplete="off"><button class="btn" type="submit">Cari</button></form>
+      <div id="stkBody"></div></div>
+    <form class="igd-form" id="dmForm"><button type="button" class="igd-ic" id="chStk" aria-label="Stiker">${ic("sticker")}</button><input id="dmText" maxlength="500" placeholder="Kirim pesan…" autocomplete="off" aria-label="Pesan"><button class="igd-send" id="dmGo" type="submit" hidden>Kirim</button></form></div>`;
+  const box = $("#dmList"); let seen = "", painted = false;
   const paint = items => {
-    const sig = `${items.length}:${items.at(-1)?.at}`; if (sig === seen) return; seen = sig;
-    box.innerHTML = items.map(m => `<p class="${m.from === to ? "" : "me"}">${esc(m.text)}<small>${ago(m.at)}</small></p>`).join("") || '<p class="mute">Belum ada pesan.</p>';
-    box.scrollTop = box.scrollHeight;
+    const sig = `${items.length}:${items.at(-1)?.at}:${peerSeen}:${curAf?.lv}`; if (sig === seen) return; seen = sig;
+    const stick = !painted || box.scrollHeight - box.scrollTop - box.clientHeight < 140 || items.at(-1)?.from !== to; painted = true;
+    let html = `<div class="igd-intro">${avatarHtml(d.user, "xl")}<b>${nameHtml(d.user)}</b><small>@${esc(d.user.handle)}${curAf ? ` · Afinitas Lv.${curAf.lv} ${esc(curAf.name)}` : ""}</small><a class="btn ghost" href="#/user/${enc(to)}">Lihat profil</a></div>`;
+    const lastMine = [...items].reverse().find(m => m.from !== to && !m.gift); let prev = null;
+    items.forEach((m, k) => {
+      if (!prev || m.at - prev.at > 15 * 60e3) html += `<div class="igd-time">${dayLabel(m.at)}</div>`;
+      if (m.gift) { html += `<div class="igd-sys">${esc(m.text)}</div>`; prev = m; return; }
+      const mine = m.from !== to, nx = items[k + 1];
+      const cont = prev && !prev.gift && prev.from === m.from && m.at - prev.at < 15 * 60e3, more = nx && !nx.gift && nx.from === m.from && nx.at - m.at < 15 * 60e3;
+      html += `<div class="igd-m ${mine ? "me" : "th"}${cont ? " cont" : ""}${more ? " more" : ""}${m.sticker ? " stk" : ""}">${mine ? "" : `<span class="igd-mav">${more ? "" : avatarHtml({ ...d.user, bd: 0 }, "xs nob")}</span>`}<div class="igd-b" data-at="${m.at}" title="${hhmm(m.at)}">${m.sticker ? `<img class="ch-stk" loading="lazy" src="${esc(img(m.sticker))}" alt="stiker">` : ""}${esc(m.text)}</div></div>`;
+      if (m === lastMine) html += `<div class="igd-seen">${peerSeen >= m.at ? "Dilihat" : "Terkirim"}</div>`;
+      prev = m;
+    });
+    box.innerHTML = html; if (stick) box.scrollTop = box.scrollHeight;
   };
-  const pull = async () => { try { const r = await social("messages", { to }); if (location.hash === hash) paint(r.items); } catch {} };
-  paint(d.items);
-  clearInterval(chatTimer); chatTimer = setInterval(pull, 4000);
+  // ---- afinitas (chip di header) ----
+  const chip = $("#afChip");
+  const setAf = a => {
+    if (!a) return; const old = curAf?.lv; curAf = a;
+    const ask = (a.up && !a.up.mine) || (a.pending && !a.pending.mine);
+    chip.hidden = false; chip.className = `af-chip lv${Math.min(8, a.lv)}${ask ? " ask" : ""}`;
+    chip.innerHTML = `${ic("heart-fill")}<span>Lv.${a.lv}</span>${a.rel ? `<em>${a.relE}</em>` : ""}`;
+    if (old && a.lv > old) toast(`Afinitas naik! Lv.${a.lv} ${a.name}`);
+  };
+  const pull = async () => { try { const r = await social("messages", { to }); if (location.hash !== hash) return; peerSeen = r.peerSeen || 0; setAf(r.af); paint(r.items); } catch {} };
+  setAf(curAf); paint(d.items);
+  chip.onclick = () => openAfinity(to, d.user, a => { setAf(a); pull(); });
+  if (grp) $("#igAv").onclick = e => { e.preventDefault(); openNote(grp); };
+  clearInterval(chatTimer); chatTimer = setInterval(pull, 3500);
+  stickerTray(async url => { await social("send", { to, text: "", sticker: url }); pull(); }, readProf());
+  const inp = $("#dmText"), go = $("#dmGo"), stkB = $("#chStk");
+  box.addEventListener("click", async e => {
+    const b = e.target.closest(".igd-m.me .igd-b"); if (!b) return;
+    if (!(await askConfirm({ title: "Hapus pesan?", text: "Pesan ini hilang untuk kalian berdua.", ok: "Hapus" }))) return;
+    try { await social("msgdel", { to, at: +b.dataset.at }); seen = ""; pull(); } catch (er) { toast(er.message); }
+  });
+  inp.oninput = () => { const has = !!inp.value.trim(); go.hidden = !has; };
   $("#dmForm").onsubmit = async e => {
-    e.preventDefault(); const i = $("#dmText"), text = i.value.trim(); if (!text) return;
-    try { await social("send", { to, text }); i.value = ""; pull(); } catch (er) { toast(er.message); }
+    e.preventDefault(); const text = inp.value.trim(); if (!text) return;
+    inp.value = ""; inp.oninput();
+    try { await social("send", { to, text }); pull(); } catch (er) { inp.value = text; inp.oninput(); toast(er.message); }
   };
+}
+// sheet Afinitas: jenjang naik lewat ajakan yang harus di-ACC lawan (tanpa poin)
+async function openAfinity(to, user, onChange) {
+  let info;
+  try { info = await social("afinity", { to }); } catch (e) { return toast(e.message); }
+  const { el, close } = openSheet("", "af-sheet");
+  const box = el.querySelector(".dlg-box");
+  const paint = () => {
+    const a = info.af;
+    const upBlock = a.up
+      ? (a.up.mine
+        ? `<div class="af-rel"><span>💗 Menunggu ${esc(user.name)} meng-ACC afinitas Lv.${a.up.lv} ${esc(a.up.name)}</span><button type="button" class="btn ghost" data-a="aflno">Batalkan</button></div>`
+        : `<div class="af-rel ask"><span>💗 ${esc(user.name)} mengajak afinitas naik ke <b>Lv.${a.up.lv} ${esc(a.up.name)}</b></span><div class="af-two"><button type="button" class="btn" data-a="aflyes">ACC</button><button type="button" class="btn ghost" data-a="aflno">Tolak</button></div></div>`)
+      : a.max ? `<p class="af-hint">Afinitas kalian sudah di jenjang tertinggi 🎉</p>`
+        : `<p class="af-hint">Ketuk <b>Ajak</b> pada jenjang yang dituju. ${esc(user.name)} harus meng-ACC dulu, baru jenjang berubah.</p>`;
+    const relBlock = a.rel
+      ? `<div class="af-rel on"><b>${a.relE} ${esc(a.relName)}</b><button type="button" class="btn ghost" data-a="relend">Akhiri</button></div>`
+      : a.pending
+        ? (a.pending.mine
+          ? `<div class="af-rel"><span>${a.pending.e} Menunggu ${esc(user.name)} meng-ACC ${esc(a.pending.name)}</span><button type="button" class="btn ghost" data-a="relno">Batalkan</button></div>`
+          : `<div class="af-rel ask"><span>${a.pending.e} ${esc(user.name)} mengajak jadi <b>${esc(a.pending.name)}</b></span><div class="af-two"><button type="button" class="btn" data-a="relyes">ACC</button><button type="button" class="btn ghost" data-a="relno">Tolak</button></div></div>`)
+        : a.canRel
+          ? `<div class="af-types">${info.rels.map(r => `<button type="button" class="af-type" data-rel="${esc(r.id)}"><span>${r.e}</span>${esc(r.n)}</button>`).join("")}</div>`
+          : `<p class="af-hint">Hubungan terbuka di Lv.${info.relLv} (${esc(info.levels[info.relLv - 1].name)}).</p>`;
+    box.innerHTML = `<div class="af-head lv${Math.min(8, a.lv)}"><div class="af-pair">${avatarHtml({ ...readProf(), bd: 0 }, "md nob")}<span class="af-hrt">${ic("heart-fill")}<b>${a.lv}</b></span>${avatarHtml({ ...user, bd: 0 }, "md nob")}</div>
+        <h3>${esc(a.name)}</h3><p class="af-sub">Afinitas dengan ${esc(user.name)}</p></div>
+      <p class="ad-sec">Jenjang</p>${upBlock}
+      <div class="af-lvls">${info.levels.map(l => `<div class="${l.lv === a.lv ? "cur" : l.lv < a.lv ? "done" : ""}"><i class="lv${Math.min(8, l.lv)}">${ic("heart-fill")}</i><span>Lv.${l.lv} ${esc(l.name)}</span>${l.lv === a.lv ? "<small>sekarang</small>" : l.lv > a.lv && !a.up ? `<button type="button" class="af-ask" data-lv="${l.lv}">Ajak</button>` : ""}</div>`).join("")}</div>
+      <p class="ad-sec">Hubungan</p>${relBlock}
+      <div class="dlg-act"><button type="button" class="btn ghost" id="afRm">Hapus teman</button><button type="button" class="btn ghost" id="afX">Tutup</button></div>`;
+    $("#afX", box).onclick = close;
+    $("#afRm", box).onclick = async () => {
+      if (!(await askConfirm({ title: "Hapus teman?", text: "Kalian tidak bisa chat lagi dan afinitas direset.", ok: "Hapus" }))) return;
+      try { await social("remove", { to }); close(); toast("Teman dihapus"); location.hash = "#/teman"; } catch (e) { toast(e.message); }
+    };
+  };
+  const call = async (act, body, msg) => {
+    try { const r = await social(act, { to, ...body }); info = { ...info, af: r.af ?? info.af }; if (msg) toast(msg); paint(); onChange?.(info.af); }
+    catch (e) { toast(e.message); }
+  };
+  box.onclick = async e => {
+    const lv = e.target.closest("[data-lv]"), r = e.target.closest("[data-rel]"), a = e.target.closest("[data-a]");
+    if (lv) {
+      const L = info.levels[lv.dataset.lv - 1];
+      if (await askConfirm({ title: `Ajak naik ke Lv.${L.lv} ${L.name}?`, text: `${user.name} akan menerima ajakanmu dan bisa meng-ACC atau menolaknya.`, ok: "Ajak", cancel: "Batal" })) call("aflv", { lv: L.lv }, "Ajakan terkirim");
+    } else if (r) {
+      const t = info.rels.find(x => x.id === r.dataset.rel);
+      if (await askConfirm({ title: `Ajak jadi ${t.n}?`, text: `${user.name} akan menerima ajakanmu dan bisa meng-ACC atau menolaknya.`, ok: "Ajak", cancel: "Batal" })) call("rel", { type: t.id }, "Ajakan terkirim");
+    } else if (a) {
+      if (a.dataset.a === "relend" && !(await askConfirm({ title: "Akhiri hubungan?", text: "Jenjang afinitas tetap, hanya status hubungannya yang dihapus.", ok: "Akhiri", cancel: "Batal" }))) return;
+      call(a.dataset.a, {}, a.dataset.a === "aflyes" ? "Afinitas naik!" : a.dataset.a === "relyes" ? "Hubungan dimulai" : "");
+    }
+  };
+  paint();
 }
 async function friendDot() {
   if (!readProf().google || document.hidden) return;
-  try { const d = await social("state"); $("#frBtn")?.classList.toggle("dot", d.requests.length > 0); } catch {}
+  try { const d = await social("state"); $("#frBtn")?.classList.toggle("dot", d.requests.length > 0 || d.unread > 0); } catch {}
 }
 setInterval(friendDot, 30000); setTimeout(friendDot, 2000);
 async function publicProfileView(uid) {
@@ -1868,10 +2276,10 @@ async function logout() {
 async function startGate() {
   if (readProf().google || store.get(GUEST, false)) return;
   const g = document.createElement("div"); g.className = "gate";
-  g.innerHTML = `<div class="gate-box"><img src="/icon-192.png" alt="" width="72" height="72"><h2>Selamat datang di RENANIME</h2><p>Masuk dengan Google untuk ikut komentar dan chat publik, atau lanjut tanpa akun untuk menonton saja.</p><div class="g-slot" id="gateSlot"></div><button type="button" class="btn ghost" id="gateGuest">Lanjut tanpa akun</button></div>`;
+  g.innerHTML = `<div class="gate-box"><img src="/icon-192.png" alt="" width="72" height="72"><h2>Selamat datang di RENANIME</h2><p>Masuk dengan Google untuk punya profil, komentar, dan chat. Atau masuk sebagai tamu untuk menonton saja tanpa akun.</p><div class="g-slot" id="gateSlot"></div><button type="button" class="btn ghost" id="gateGuest">Masuk sebagai tamu</button></div>`;
   document.body.appendChild(g); document.body.classList.add("noscroll");
   const done = () => { g.remove(); document.body.classList.remove("noscroll"); };
-  $("#gateGuest", g).onclick = () => { store.set(GUEST, true); done(); };
+  $("#gateGuest", g).onclick = () => { store.set(GUEST, true); done(); renderProfBtn(); route(); };
   mountGoogleBtn($("#gateSlot", g), done);
 }
 
@@ -1938,7 +2346,7 @@ function mountComments(box, key) {
 }
 
 // ---------- dock liquid glass ----------
-const DOCK_KEYS = ["home", "ongoing", "movie", "schedule", "fav", "history"];
+const DOCK_KEYS = ["home", "movie", "schedule", "fav", "profile"];
 const chromiumGlass = /\bChrome\/\d+/.test(navigator.userAgent) && !/\bFirefox\//.test(navigator.userAgent);
 // peta perpindahan (displacement) untuk efek refraksi di tepi kaca
 function glassMap(w, h, r, bezel, power) {
@@ -2086,7 +2494,25 @@ function renderIdle() {
   const r = recentQ();
   sxBody.innerHTML = r.length
     ? `<div class="sx-label"><span>Pencarian terakhir</span><button type="button" id="sxClearRecent">Hapus semua</button></div>` + r.map(x => `<button type="button" class="sx-recent" data-q="${esc(x)}">${ic("history")}<span>${esc(x)}</span></button>`).join("")
-    : '<div class="sx-state">Ketik judul atau pilih filter Genre, Format, dan Status.</div>';
+    : '';
+  sxBody.insertAdjacentHTML("beforeend", '<div id="sxHot"></div>');
+  renderHot();
+}
+// isi layar pencarian yang masih kosong: trending anime & movie
+let hotCache = null;
+async function renderHot() {
+  const box = $("#sxHot"); if (!box) return;
+  if (!hotCache) {
+    box.innerHTML = '<div class="sx-skel"></div><div class="sx-skel"></div>';
+    const res = await Promise.allSettled(["trending", "movie"].map(k => api(`/api/list?kind=${k}&value=&page=1`)));
+    const lists = res.map(r => r.status === "fulfilled" ? (r.value || []).filter(x => x.poster).slice(0, 12) : []);
+    if (lists.every(l => l.length)) hotCache = lists;
+    if (!box.isConnected) return;
+    paintHot(box, lists);
+  } else paintHot(box, hotCache);
+}
+function paintHot(box, lists) {
+  box.innerHTML = lists.map((l, k) => l.length ? `<div class="sx-label"><span>${k ? "Movie terbaru" : "Trending anime"}</span></div><div class="sx-hot">${l.map(x => `<a href="${resHref(x)}"><img loading="lazy" src="${esc(img(x.poster))}" alt="" onerror="this.parentNode.remove()"><span>${esc(x.title)}</span></a>`).join("")}</div>` : "").join("") || '<div class="sx-state">Ketik judul atau pilih filter Genre, Format, dan Status.</div>';
 }
 const resHref = x => x.mediaType === "movie" ? `#/movie/${enc(x.id || x.detailId)}` : x.mediaType === "komik" ? `#/kdetail/${enc(x.slug)}` : x.mediaType === "drama" ? `#/drama/${enc(x.id)}` : `#/anime/${enc(x.slug)}`;
 async function runSearch(now) {
@@ -2130,7 +2556,6 @@ function openSearch() {
 function closeSearch() { sov.classList.remove("open"); document.body.classList.remove("noscroll"); qIn.blur(); }
 function saveRecent(q) { store.set("rena_sq", [q, ...recentQ().filter(x => x !== q)].slice(0, 8)); }
 function doSearch(q) { q = q.trim(); if (!q) return; saveRecent(q); qIn.value = q; runSearch(true); }
-$("#searchBtn").onclick = openSearch;
 $("#searchClose").onclick = closeSearch;
 $("#searchForm").onsubmit = e => { e.preventDefault(); doSearch(qIn.value); qIn.blur(); };
 qIn.addEventListener("input", () => runSearch(false));
@@ -2153,11 +2578,11 @@ addEventListener("scroll", onScroll, { passive: true });
 function setNav(a, b) {
   let key = "";
   if (!a) key = "home";
-  else if (a === "list") key = ["ongoing", "movie"].includes(b) ? b : b === "komik" ? "movie" : ["trending", "recommendation", "donghua", "toku", "animemovie"].includes(b) ? "home" : "";
+  else if (a === "list") key = ["ongoing", "movie"].includes(b) ? "movie" : b === "komik" ? "movie" : ["trending", "recommendation", "donghua", "toku", "animemovie", "upcoming"].includes(b) ? "home" : "";
   else if (["komik", "kdetail", "baca"].includes(a)) key = "movie";
   else if (a === "jadwal") key = "schedule";
   else if (a === "favorit") key = "fav";
-  else if (a === "riwayat") key = "history";
+  else if (["profil", "setting", "border"].includes(a)) key = "profile";
   dockApi.set(DOCK_KEYS.indexOf(key));
   document.body.classList.toggle("is-home", !a);
   document.body.classList.toggle("is-watch", a === "watch" || a === "baca");
@@ -2186,6 +2611,7 @@ async function route() {
     else if (a === "riwayat") historyView();
     else if (a === "ranking") await rankingView();
     else if (a === "admin") await adminView();
+    else if (a === "border") await shopView();
     else if (a === "profil") await profileView();
     else if (a === "setting") await settingsView();
     else if (a === "user" && b) await publicProfileView(b);
