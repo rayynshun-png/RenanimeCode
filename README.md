@@ -33,16 +33,17 @@ Buka `http://localhost:3000`.
 - Tidak ada fitur download video; pemutaran dilakukan langsung melalui streaming.
 
 ## Komik
-- Sumber: Komikcast (`scrape/komikcast.js`) dan Voratoon (`scrape/voratoon.js`). API: `/api/komik/list` (`src`, `page`, `q`), `/api/komik/detail`, `/api/komik/chapter`, `/api/komik/raw` (debug bentuk asli API Komikcast, mis. `?sort=latest&limit=1`).
-- Halaman: `#/komik` (terbaru + cari), `#/kdetail/<src>/<slug>`, `#/baca/<src>/<slug>/<chapter>`. Komik diakses dari beranda (bagian Komik), tanpa tab navbar sendiri.
-- Pembaca: scroll vertikal ala webtoon (bar atas/bawah sembunyi saat scroll turun, ketuk untuk tampil), bisa ganti ke mode halaman (ketuk kiri/kanan, ←/→), pilih chapter, tombol chapter berikutnya di akhir, posisi baca tersimpan. Pintasan N/P chapter berikutnya/sebelumnya.
-- Gambar komik lewat `/api/image` dengan Referer sumber agar lolos hotlink.
-- Favorit/riwayat komik di `localStorage` (`rena_kfav`, `rena_khist`, `rena_kpos`), tampil di halaman Favorit & Riwayat.
-- Catatan: Komikcast tidak mengirim field cover di skrip asli; modul mencoba beberapa nama field (`cover`, `coverImage`, `image`, dst). Bila poster kosong, cek `/api/komik/raw?sort=latest&limit=1` lalu sesuaikan `coverOf` di `scrape/komikcast.js`. Voratoon tidak punya endpoint cari, jadi pencarian menyaring 5 halaman update terbaru.
+- Empat sumber digabung di `scrape/komik.js`: Kiryuu (`kiryuu.js`), Komiku (`komiku.js`), Shinigami (`shinigami.js`, lewat API `api.shngm.io`), Voratoon (`voratoon.js`). Hasil diselang-seling antar sumber dan judul kembar dibuang. Satu sumber gagal tidak menggagalkan yang lain (batas 16 dtk, sumber yang baru gagal dilewati 45 dtk). Pilih sumber aktif lewat env `KOMIK_SOURCES="kiryuu,komiku,shinigami,voratoon"`.
+- Slug komik berawalan sumber: `kiryuu~solo-leveling`. Domain lewat env: `KIRYUU_BASE`, `KOMIKU_BASE`, `SHINIGAMI_BASE`/`SHINIGAMI_API`, `VORATOON_BASE` (domain Voratoon belum terverifikasi, ganti bila beda).
+- API: `/api/komik/list` (`type`, `page`, `q`), `/api/komik/detail?slug=`, `/api/komik/chapter?slug=<chapter>&manga=<slug-komik>`, `/api/komik/status` (cek tiap sumber: jumlah item atau error), `/api/komik/raw?p=<sumber>:<slug|path>` (debug, mis. `voratoon:/` atau `shinigami:/manga/list`).
+- Tampil: beranda (rail "Komik terbaru", 30 judul) dan **tab Movie** (grid "Komik" di bawah daftar movie). "Lihat semua" membuka `#/list/komik/<tipe>/<hal>` dengan tab Movie menyala. Detail `#/kdetail/<slug>` dan pembaca `#/baca/<slug>/<chapter>` juga di bawah tab Movie. Bagian komik muncul sendiri belakangan bila sumber belum bisa diakses.
+- Pembaca: scroll vertikal ala webtoon, pilih chapter, posisi baca tersimpan, pintasan N/P. Gambar lewat `/api/image` dengan Referer sesuai sumber.
+- Favorit/riwayat komik di `localStorage` (`rena_kfav`, `rena_khist`, `rena_kpos`).
+- Proyek sudah ESM penuh (`"type": "module"`); satu-satunya `require` adalah `createRequire` untuk `cloudflare.cjs` opsional.
 
 ## Label kartu & sumber komik
 - Label di kiri atas kartu: Anime, Donghua, Movie (anime movie), Film (IDLIX), Drama, Manhwa, Manga (dari field `format` sumber komik). Diatur lewat field `label` di `server.js` (`labelFor`, `asLabel`); kartu memakai `s.label`.
-- Komik sementara hanya memakai Voratoon (tanpa tulisan nama sumber di UI) dan tampil langsung di beranda. Komikcast tetap ada di kode (`src=komikcast`) bila ingin diaktifkan lagi lewat `kSrcPref` di `public/app.js`.
+- Komik hanya memakai Kiryuu (tanpa tulisan nama sumber di UI) dan tampil langsung di beranda.
 
 ## Ikon & PWA
 - `public/favicon.svg`, `public/favicon.ico`, `public/icons/` (16/32/48, apple-touch 180, 192, 512, maskable 512) dan `public/manifest.webmanifest`. Semua sudah ditautkan di `<head>` `index.html`, jadi ikon tampil di tab browser, bookmark, dan saat "Tambah ke layar utama".
@@ -64,3 +65,35 @@ Buka `http://localhost:3000`.
 - Beranda: spotlight & "Sedang tren" (populer) di paling atas, lalu baris "terbaru" (Ongoing, Tokusatsu, Donghua, Drama China, Movie). Baris Rekomendasi, Karakter Populer, dan Komik dihapus dari beranda.
 - UI detail anime & beranda meniru gaya aplikasi: halaman detail (`.dv`), daftar tren (`trendList`/`lcard`), kartu rail berlatar.
 - Beranda: Top 10 populer (bernomor), baris Anime Movie (Your Name, Tenki no Ko, dst via `MOVIE_SEEDS` di server.js), Movie & Special memakai kartu biasa. Detail anime: layout sendiri (hero banner, poster kecil, tab Episode/Ringkasan, petak nomor episode).
+
+## Stiker
+
+Semua ada di Public Chat: ketuk tombol stiker di samping kolom ketik, cari pack (sticker.ly), buka isinya, **Tambah** ke Stikerku atau ketuk stiker untuk langsung mengirim. Ikon unduh di header pack mengunduh ZIP. Jalankan `npm install` setelah update (axios, jszip; sharp opsional).
+
+`sharp` opsional: di Termux/Android tidak tersedia, dan server tetap jalan (ZIP berisi file WebP asli dari sticker.ly tanpa diubah ke 512x512).
+
+
+## Login Google
+- Chat publik dan komentar (termasuk like/balas) hanya untuk akun yang masuk dengan Google. Tamu tetap bisa menonton dan membaca. Saat pertama buka web muncul layar "Masuk dengan Google / Lanjut sebagai tamu".
+- Setup: buat OAuth Client ID (jenis *Web application*) di Google Cloud Console → APIs & Services → Credentials. Tambahkan `http://localhost:3000` (dan domain produksimu) ke *Authorized JavaScript origins*. Lalu jalankan server dengan `GOOGLE_CLIENT_ID=xxxx.apps.googleusercontent.com npm start`, atau taruh ID itu di file `google-client-id.txt`. Tanpa ID, layar login tidak muncul.
+- Server memverifikasi ID token Google (`aud`, `iss`, `exp`, email terverifikasi), lalu memberi token sesi acak yang disimpan (hash-nya) di `data/store.json`. Email tidak disimpan.
+
+## Admin panel
+- Buka `#/admin` (atau tombol Admin di halaman profil). Hanya akun Google yang emailnya terdaftar sebagai admin: isi `admin-emails.txt` (satu email per baris) atau env `ADMIN_EMAILS="a@gmail.com,b@gmail.com"`. Setelah mengisi, restart server lalu **keluar dan masuk lagi** dengan Google agar status admin terpasang.
+- Isi panel: total pengguna (akun Google, profil tamu, aktif 7 hari), aktivitas (komentar, chat, chapter dibaca, favorit, total XP), katalog terindeks per kategori (anime, donghua, anime movie, komik, movie/film, tokusatsu) dan pengaturan XP/level pengguna (tambah/kurangi XP, set level, reset bonus).
+- Angka katalog dihitung dari judul unik yang pernah lewat di API situs (beranda, daftar, jadwal, komik), jadi naik seiring situs dipakai; bukan total isi sumber scraper.
+
+## Profil, pengaturan, badge, dan efek level
+- Halaman profil (`#/profil`, publik `#/user/<id>`) bergaya baru: foto + lencana kamera, nama + `#ID`, pil level, statistik (exp, komentar, bulan, favorit), tab Semua / Komentar / Riwayat. Header dan dock disembunyikan di halaman ini (`body.is-prof`). Tombol **Setting** membuka `#/setting`.
+- Pengaturan (`#/setting`): bahasa (Indonesia, English, 日本語; disimpan di `rena_lang`), pilihan efek profil, akun. Teks UI baru ada di `public/fx.js` (objek `D`); tambah bahasa/teks di sana. Teks lama di bagian lain situs belum diterjemahkan.
+- **Verified & Owner**: dari Panel Admin, ketuk pengguna lalu pakai tombol "Centang verified" / "Owner". Owner = badge emas + akses admin penuh (`user.owner`, `user.admin`). Email di `ADMIN_EMAILS` adalah owner utama dan tidak bisa dicabut. Badge tampil di komentar, chat, peringkat, kartu & halaman profil. API: `POST /api/admin/role` `{uid, target, role: "verified"|"owner", value}`.
+- **Efek level** (animasi CSS murni, `public/fx.js` + akhir `style.css`): Lv 1 Dasar, Lv 5 Sakura (kelopak jatuh), Lv 12 Petir (cincin listrik + kilat), Lv 25 Kitsune (sembilan ekor + api roh), Lv 40 Celestial (cincin pelangi + bintang mengorbit). Di komentar/chat/peringkat tampil sebagai cincin avatar. Pemain bisa memilih efek yang sudah terbuka di Setting (`POST /api/profile` field `fx`, -1 = otomatis); owner bisa memakai semua efek.
+
+## Border avatar Jepang & alat owner
+- **Border avatar** tampil di SEMUA avatar (chat, komentar, peringkat, kartu & halaman profil): Sakura (Lv 5), Torii (8), Raijin (12), Oni (18), Kitsune (25, telinga + ekor rubah), Tsuki (32), Celestial (40). Dipilih di `#/setting` (Otomatis = tertinggi yang terbuka). API: `POST /api/profile` field `bd` (-1 otomatis, 0 tanpa, 1-7). Owner bisa memakai semua. Seni border ada di `public/fx.js` (`ART`) dan akhir `style.css` (`.avb`).
+- **Alat owner** (Panel Admin, ketuk pengguna): centang verified, jadikan/cabut owner, reset XP, reset level, blokir/buka blokir (dengan alasan). Blokir = langsung keluar dari semua sesi, tidak bisa login/komentar/chat, hilang dari peringkat. Owner tidak bisa diblokir (cabut owner dulu). API: `/api/admin/role`, `/api/admin/ban`, `/api/admin/xp` (mode `resetxp`, `resetlevel`).
+- Level diturunkan dari XP, jadi reset XP dan reset level hasilnya sama: Lv. 1 dan 0 XP.
+
+## Wall of Fame & daftar blokir
+- Beranda menampilkan top 5 peringkat (podium 3 besar + peringkat 4-5) di bawah pratinjau chat; tombol "Papan peringkat lengkap" membuka `#/ranking` (layar penuh). Dibuat di `fillLdb()`. Peringkat memakai total XP (belum ada tab harian/mingguan/bulanan).
+- Panel Admin punya bagian "Pengguna diblokir" (nama, alasan, tanggal) dengan tombol Buka blokir. `POST /api/admin/users` menerima `banned: true` untuk memfilter.

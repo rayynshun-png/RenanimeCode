@@ -9,6 +9,11 @@
   },
   "dependencies": {
     "express": "^4.21.2",
-    "undici": "^6.21.0"
+    "undici": "^6.21.0",
+    "axios": "^1.7.9",
+    "jszip": "^3.10.1"
+  },
+  "optionalDependencies": {
+    "sharp": "^0.33.5"
   }
 }
