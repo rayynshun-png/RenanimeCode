@@ -74,8 +74,8 @@ Semua ada di Public Chat: ketuk tombol stiker di samping kolom ketik, cari pack 
 
 
 ## Login Google
-- Chat publik dan komentar (termasuk like/balas) hanya untuk akun yang masuk dengan Google. Tamu tetap bisa menonton dan membaca. Saat pertama buka web muncul layar "Masuk dengan Google / Lanjut sebagai tamu".
-- Setup: buat OAuth Client ID (jenis *Web application*) di Google Cloud Console → APIs & Services → Credentials. Tambahkan `http://localhost:3000` (dan domain produksimu) ke *Authorized JavaScript origins*. Lalu jalankan server dengan `GOOGLE_CLIENT_ID=xxxx.apps.googleusercontent.com npm start`, atau taruh ID itu di file `google-client-id.txt`. Tanpa ID, layar login tidak muncul.
+- Chat publik dan komentar (termasuk like/balas) hanya untuk akun yang masuk dengan Google. Tamu tetap bisa menonton dan membaca. Tidak ada layar login saat pertama buka web; login muncul hanya saat dibutuhkan atau lewat halaman profil.
+- Setup: buat OAuth Client ID (jenis *Web application*) di Google Cloud Console → APIs & Services → Credentials. Tambahkan `http://localhost:3000` (dan domain produksimu) ke *Authorized JavaScript origins*. Lalu jalankan server dengan `GOOGLE_CLIENT_ID=xxxx.apps.googleusercontent.com npm start`, atau taruh ID itu di file `google-client-id.txt`. Tanpa ID, tombol login Google tidak tersedia.
 - Server memverifikasi ID token Google (`aud`, `iss`, `exp`, email terverifikasi), lalu memberi token sesi acak yang disimpan (hash-nya) di `data/store.json`. Email tidak disimpan.
 
 ## Admin panel
