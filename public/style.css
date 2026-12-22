@@ -1988,3 +1988,10 @@ form#ntRe .btn{width:auto}
 .ad-note .pv-priv input[type="checkbox"]{width:42px;background-clip:border-box;min-width:42px;flex:none;padding:0;border:0}
 .ad-note .pv-priv input[type="checkbox"]:not(:checked){background:rgba(255,255,255,.2)}
 .ad-note .pv-priv input[type="checkbox"]:checked{background:var(--accent)}
+
+/* mode ringan: hanya aktif di dalam APK (WebView) */
+html.lite *,html.lite *::before,html.lite *::after{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+html.lite .dock .glass{background:rgba(22,18,28,.96)}
+html.lite .spot-bg{transition:none;will-change:auto}
+html.lite .igd-m.me .igd-b{background-attachment:scroll}
+html.lite.scrolling *,html.lite.scrolling *::before,html.lite.scrolling *::after{animation-play-state:paused!important}

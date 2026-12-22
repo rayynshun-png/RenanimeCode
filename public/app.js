@@ -2256,6 +2256,19 @@ async function googleCallback(r) {
 async function mountGoogleBtn(box, onDone) {
   const c = await authCfg();
   if (!c.googleClientId) { box.innerHTML = '<p class="login-err">Login Google belum diaktifkan di server (isi GOOGLE_CLIENT_ID).</p>'; return; }
+  // di APK: Google menolak login di WebView, jadi pakai pemilih akun bawaan Android
+  if (window.RenaAuth) {
+    box.innerHTML = '<button type="button" class="btn">Lanjutkan dengan Google</button>';
+    box.firstChild.onclick = () => {
+      window.RenaAuth.onmessage = async e => {
+        const d = JSON.parse(e.data);
+        if (d.error) return toast(d.error);
+        gDone = onDone; await googleCallback(d);
+      };
+      window.RenaAuth.postMessage(c.googleClientId);
+    };
+    return;
+  }
   try { await loadGsi(); } catch (e) { box.innerHTML = `<p class="login-err">${esc(e.message)}</p>`; return; }
   gDone = onDone;
   google.accounts.id.initialize({ client_id: c.googleClientId, callback: googleCallback, ux_mode: "popup" });
@@ -2619,3 +2632,13 @@ window.addEventListener("hashchange", route);
 route();
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+
+// mode ringan di APK: tanpa blur, animasi dijeda selagi scroll
+if (/; wv\)/.test(navigator.userAgent)) {
+  const root = document.documentElement; let t;
+  root.classList.add("lite");
+  addEventListener("scroll", () => {
+    root.classList.add("scrolling"); clearTimeout(t);
+    t = setTimeout(() => root.classList.remove("scrolling"), 150);
+  }, { passive: true, capture: true });
+}
