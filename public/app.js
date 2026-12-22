@@ -2236,7 +2236,6 @@ async function publicProfileView(uid) {
 //  LOGIN GOOGLE (Google Identity Services)
 // =====================================================================
 let gCfg = null, gsiP = null;
-const GUEST = "rena_guest";
 async function authCfg() { if (!gCfg) gCfg = await api("/api/config").catch(() => ({})); return gCfg; }
 const loadGsi = () => gsiP || (gsiP = new Promise((ok, no) => {
   if (window.google?.accounts?.id) return ok();
@@ -2272,17 +2271,6 @@ async function logout() {
   const p = readProf(); apiPost("/api/auth/logout", { id: p.id, token: p.token }).catch(() => {});
   store.set(PROF, null); profSynced = false; renderProfBtn(); toast("Kamu sudah keluar"); route();
 }
-// layar awal: masuk Google atau sebagai tamu
-async function startGate() {
-  if (readProf().google || store.get(GUEST, false)) return;
-  const g = document.createElement("div"); g.className = "gate";
-  g.innerHTML = `<div class="gate-box"><img src="/icon-192.png" alt="" width="72" height="72"><h2>Selamat datang di RENANIME</h2><p>Masuk dengan Google untuk punya profil, komentar, dan chat. Atau masuk sebagai tamu untuk menonton saja tanpa akun.</p><div class="g-slot" id="gateSlot"></div><button type="button" class="btn ghost" id="gateGuest">Masuk sebagai tamu</button></div>`;
-  document.body.appendChild(g); document.body.classList.add("noscroll");
-  const done = () => { g.remove(); document.body.classList.remove("noscroll"); };
-  $("#gateGuest", g).onclick = () => { store.set(GUEST, true); done(); renderProfBtn(); route(); };
-  mountGoogleBtn($("#gateSlot", g), done);
-}
-
 // ---------- komentar ----------
 function mountComments(box, key) {
   let sort = "new", openReply = "";
@@ -2629,6 +2617,5 @@ async function route() {
 window.route = route;
 window.addEventListener("hashchange", route);
 route();
-startGate();
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
