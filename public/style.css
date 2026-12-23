@@ -2272,3 +2272,9 @@ img.intro-mark{border-radius:22px}
 .mt-login{border:0;background:none;color:var(--mute);text-decoration:underline;cursor:pointer;padding:12px}
 body.is-mt{overflow:hidden}
 body.is-mt .toast{z-index:950}
+
+/* panel koin: saklar tidak boleh ikut gaya kotak isian, dan kolom kode tidak boleh kepotong */
+.ad-s .pv-priv input[type="checkbox"]{width:42px;min-width:42px;height:24px;min-height:0;flex:none;padding:0;border:0;border-radius:99px}
+.ad-s .pv-priv input[type="checkbox"]:not(:checked){background:rgba(255,255,255,.2)}
+.ad-s .pv-priv input[type="checkbox"]:checked{background:var(--accent)}
+#adCode #cdCode{flex-basis:100%}

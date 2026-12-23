@@ -1362,13 +1362,13 @@ async function rankingView() {
     ? `<div class="rk-me"><div class="rk-me-t"><div><small>Posisimu</small><strong>#${me.rank}</strong> <em>dari ${d.total}</em></div><div class="r"><small>Total XP</small><strong>${fmtN(me.xp)}</strong></div></div>
         <div class="rk-bar"><i style="width:${me.pct}%"></i></div>
         <p>${me.rank === 1 ? "Kamu di puncak peringkat!" : `${fmtN(me.gap + 1)} XP lagi untuk melewati ${esc(me.aboveName)}`} · Lv. ${me.level}</p></div>`
-    : `<div class="rk-me"><p style="margin:0 0 12px">Masuk dengan Google untuk ikut peringkat. Nonton anime = +15 XP per judul, baca chapter komik = +20 XP.</p><button type="button" class="btn" data-login="ikut peringkat">Masuk dengan Google</button></div>`;
+    : `<div class="rk-me"><p style="margin:0 0 12px">Masuk dengan Google untuk ikut peringkat. Nonton anime = +30 XP per judul, baca chapter komik = +40 XP.</p><button type="button" class="btn" data-login="ikut peringkat">Masuk dengan Google</button></div>`;
   const rest = it.slice(3).map(u => `<button type="button" class="rk-row ${u.id === mine ? "me" : ""}" data-user="${esc(u.id)}"><span class="n">${u.rank}</span>${avatarHtml(onlyEquipped(u), "md")}<div class="m"><b>${nameHtml(u)}</b><div class="rk-lvl">${tagsHtml(u)}<div class="rk-bar sm"><i style="width:${u.pct}%"></i></div></div></div><div class="x"><b>${fmtN(u.xp)}</b><small>XP</small></div></button>`).join("");
   view.innerHTML = page(`<div class="rk"><div class="rk-head"><div class="rk-ttl"><span class="rk-ico">${ic("trophy")}</span><div><h1>Peringkat</h1><p>${d.total} pengguna bersaing</p></div></div><button type="button" class="icon-btn" id="rkInfo" aria-label="Info">${ic("info")}</button></div>
     ${it.length ? `<div class="rk-pod">${pod(r2, 2)}${pod(r1, 1)}${pod(r3, 3)}</div>` : '<div class="state">Belum ada peringkat. Jadilah yang pertama!</div>'}
     ${meCard}
     ${rest ? `<div class="rk-list"><h3>Peringkat 4–${it.length}</h3>${rest}</div>` : ""}</div>`);
-  $("#rkInfo").onclick = () => openSheet(`<h3>Cara dapat XP</h3><p style="margin:0 0 14px;color:var(--mute);line-height:1.7">Nonton anime (riwayat): <b>+15 XP</b> per judul.<br>Baca chapter komik: <b>+20 XP</b> (sekali per chapter).<br>Kirim komentar: <b>+20 XP</b>.<br>Komentarmu dapat like: <b>+5 XP</b> per like.<br>Favorit: <b>+3 XP</b>.<br><br>Hanya akun yang masuk dengan Google yang masuk peringkat.</p>`);
+  $("#rkInfo").onclick = () => openSheet(`<h3>Cara dapat XP</h3><p style="margin:0 0 14px;color:var(--mute);line-height:1.7">Nonton anime (riwayat): <b>+30 XP</b> per judul.<br>Baca chapter komik: <b>+40 XP</b> (sekali per chapter).<br>Kirim komentar: <b>+40 XP</b>.<br>Komentarmu dapat like: <b>+10 XP</b> per like.<br>Favorit: <b>+10 XP</b>.<br><br>Hanya akun yang masuk dengan Google yang masuk peringkat.</p>`);
   view.onclick = e => { const u = e.target.closest("[data-user]"); if (u) return showUserCard(u.dataset.user); const lg = e.target.closest("[data-login]"); if (lg) openLogin(lg.dataset.login); };
 }
 
@@ -1523,7 +1523,7 @@ async function adminView() {
     <div class="ad-list" id="adList"></div></section></div>
     <div role="tabpanel" data-pane="coin" hidden><section class="ad-box"><h3>Beri koin langsung</h3><p class="ad-sub">Kosongkan @username untuk akunmu sendiri. Angka minus mengurangi.</p>
     <form class="ad-s" id="adCoinDirect" style="flex-wrap:wrap"><input id="cdDUser" placeholder="@username (kosong = akunku)" maxlength="30" autocomplete="off"><input id="cdDAmt" type="number" inputmode="numeric" placeholder="Jumlah koin" required><button class="btn" type="submit" style="width:100%">Tambah koin</button></form></section><section class="ad-box"><h3>Buat kode redeem</h3><p class="ad-sub">Koin dibagikan ke orang tercepat sesuai jumlah yang kamu tentukan.</p>
-    <form class="ad-s" id="adCode" style="flex-wrap:wrap"><input id="cdCode" placeholder="Kode (kosong = acak)" maxlength="24" autocomplete="off"><input id="cdCoins" type="number" inputmode="numeric" min="1" placeholder="Koin" required><input id="cdMax" type="number" inputmode="numeric" min="1" placeholder="Untuk berapa orang" required>
+    <form class="ad-s" id="adCode" style="flex-wrap:wrap"><input id="cdCode" placeholder="Kode (kosong = acak)" maxlength="24" autocomplete="off"><input id="cdCoins" type="number" inputmode="numeric" min="1" placeholder="Koin" required><input id="cdMax" type="number" inputmode="numeric" min="1" placeholder="Jumlah orang" required>
       <label class="pv-priv" style="width:100%;margin:6px 0 0"><span><b>Kirim ke Public Chat</b></span><input type="checkbox" id="cdAnn" checked></label><button class="btn" type="submit" style="width:100%">Buat kode</button></form>
     <div class="ad-list" id="cdList"></div></section></div>
     <div role="tabpanel" data-pane="info" hidden><section class="ad-box"><h3>Kirim pengumuman</h3><p class="ad-sub">Muncul di ikon lonceng semua pengguna.</p>
@@ -2001,7 +2001,7 @@ async function bacaView(slug, chSlug) {
       <button type="button" class="btn ghost kr-pick" id="krPick">${esc(title)}${chs.length ? ` · ${i + 1 > 0 ? chs.length - i : "?"}/${chs.length}` : ""}</button>
       ${next ? `<a class="icon-btn" href="${go(next)}" aria-label="Chapter berikutnya">${ic("chev-r")}</a>` : `<span class="icon-btn off"></span>`}</div></div>`;
   const kr = $("#kr");
-  // +20 XP bila chapter dibaca >= 8 detik (khusus akun Google, sekali per chapter)
+  // +40 XP bila chapter dibaca >= 8 detik (khusus akun Google, sekali per chapter)
   if (readProf().google) setTimeout(async () => {
     if (!location.hash.includes(`/baca/${enc(slug)}/${enc(chSlug)}`)) return;
     try { const r = await apiPost("/api/xp/read", { uid: readProf().id, key: `${slug}|${chSlug}` }); if (r?.gained) toast(`+${r.gained} XP`); } catch {}
