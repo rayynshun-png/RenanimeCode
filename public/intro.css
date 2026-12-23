@@ -1,0 +1,37 @@
+.intro{position:fixed;inset:0;z-index:800;display:grid;place-items:center;overflow:auto;padding:24px;background:var(--bg,#0d0b12);transition:opacity .35s}
+.intro.bye{opacity:0;pointer-events:none}
+.intro-box{width:min(340px,100%);display:flex;flex-direction:column;align-items:center;text-align:center}
+.intro-mark{width:112px;height:112px;overflow:visible;animation:in-pop .7s cubic-bezier(.2,1.6,.4,1) both}
+.intro-mark .tri{fill:var(--accent);stroke:var(--accent);stroke-width:12;stroke-linejoin:round}
+.intro-mark .spd{stroke:#22d3ee;stroke-width:6;stroke-linecap:round;fill:none;stroke-dasharray:50;animation:in-dash .5s .45s ease-out both}
+.intro-mark .spk{fill:#fff;transform-origin:54px 50px;animation:in-spin .7s .7s ease-out both}
+.intro-name{display:flex;margin:18px 0 0;font:800 italic 40px/1.1 var(--display)}
+.intro-name span{animation:in-letter .45s cubic-bezier(.2,1.4,.4,1) both;animation-delay:calc(.8s + var(--i)*.06s)}
+.intro-name span:nth-child(n+3){color:var(--accent)}
+.intro-sub{margin-top:6px;color:var(--mute);font-weight:700;letter-spacing:.6em;padding-left:.6em;animation:in-up .5s 1.45s both}
+.intro-pick{display:none;width:100%;margin-top:40px;flex-direction:column;align-items:center;gap:12px}
+.intro.pick .intro-pick{display:flex;animation:in-up .4s both}
+.intro-pick p{margin:0 0 4px;color:var(--mute)}
+.intro-pick .g-slot{min-height:44px;width:100%;display:flex;justify-content:center}
+.intro-guest{width:min(300px,100%);min-height:44px;border-radius:999px;border:1px solid var(--line);background:var(--raised);color:var(--text);font-weight:700;cursor:pointer}
+@keyframes in-pop{from{opacity:0;transform:scale(.3) rotate(-25deg)}}
+@keyframes in-dash{from{stroke-dashoffset:50}}
+@keyframes in-spin{from{opacity:0;transform:scale(0) rotate(-180deg)}}
+@keyframes in-letter{from{opacity:0;transform:translateY(24px) scale(1.4)}}
+@keyframes in-up{from{opacity:0;transform:translateY(12px)}}
+@media (prefers-reduced-motion:reduce){.intro *{animation:none!important}}
+
+/* ===== animasi masuk tambahan ===== */
+.intro-box{position:relative}
+.intro-mark{position:relative;z-index:1;animation:in-drop .9s cubic-bezier(.3,.7,.3,1) both,in-float 2.2s 1s ease-in-out infinite}
+.intro::before,.intro::after{content:"";position:absolute;width:120px;height:34px;border-radius:40px;background:#fff;opacity:.12;box-shadow:34px -16px 0 2px #fff,70px -4px 0 -2px #fff;animation:in-cloud 7s linear infinite}
+.intro::before{top:14%;left:-40%}.intro::after{bottom:16%;left:-60%;animation-delay:-3.5s;scale:.7}
+.intro-name span{animation:in-letter .45s cubic-bezier(.2,1.4,.4,1) both,in-hop .5s ease-in-out;animation-delay:calc(.8s + var(--i)*.06s),calc(2.1s + var(--i)*.08s)}
+@keyframes in-drop{0%{opacity:0;transform:translateY(-140px) scale(.7)}55%{opacity:1;transform:translateY(0) scale(1.15,.82)}75%{transform:translateY(-18px) scale(.95,1.06)}100%{transform:none}}
+@keyframes in-float{50%{transform:translateY(-8px) rotate(3deg)}}
+@keyframes in-cloud{to{translate:180vw 0}}
+@keyframes in-hop{50%{transform:translateY(-10px)}}
+@media (prefers-reduced-motion:reduce){.intro::before,.intro::after{display:none}}
+
+/* awan animasi tidak boleh membuat layar bisa digeser ke samping */
+.intro{overflow-x:hidden}
