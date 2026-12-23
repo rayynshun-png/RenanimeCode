@@ -7,12 +7,9 @@ Endpoint detail & isi chapter belum diketahui, jadi komik Shinigami belum bisa d
 Lihat bentuk asli respons lewat /api/shinigami/raw?p=/manga/list&q=solo untuk melengkapinya.
 
 Jaringan: langsung dulu -> proxy (scrape/net.js) -> bypass Cloudflare OPSIONAL.
-`scrape/cloudflare.cjs` tidak wajib ada; kalau tidak ada, langkah itu dilewati.
+`scrape/cloudflare.js` tidak wajib ada; kalau tidak ada, langkah itu dilewati.
 */
-import fs from "node:fs";
 import axios from "axios";
-import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
 import { netFetch, proxyCount } from "./net.js";
 
 export const TARGET_URL = (process.env.SHINIGAMI_BASE || "https://11.shinigami.asia").replace(/\/+$/, "") + "/";
@@ -24,16 +21,10 @@ const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 // ---------- cloudflare opsional ----------
 let cfMod;
 function loadCf() {
-  if (cfMod !== undefined) return cfMod;
-  cfMod = null;
-  try {
-    const p = fileURLToPath(new URL("./cloudflare.cjs", import.meta.url));
-    if (fs.existsSync(p)) cfMod = createRequire(import.meta.url)(p);
-  } catch (e) { console.warn("cloudflare.cjs gagal dimuat:", e.message); }
-  return cfMod;
+  return (cfMod ??= import("./cloudflare.js").catch(e => { console.warn("cloudflare.js gagal dimuat:", e.message); return null; }));
 }
 async function getCfSession(forceFresh = false) {
-  const cf = loadCf();
+  const cf = await loadCf();
   if (!cf?.bypassCloudflare) return null;
   try {
     const s = await cf.bypassCloudflare(TARGET_URL, { forceFresh });
@@ -155,7 +146,7 @@ async function find(paramList) {
 
 export async function search(q) {
   const { res, items } = await find(paramSets(String(q || "").trim()));
-  if (!items.length && res && isChallenge(res.status, res.data)) throw new Error("Shinigami terhalang Cloudflare (pasang proxy atau scrape/cloudflare.cjs)");
+  if (!items.length && res && isChallenge(res.status, res.data)) throw new Error("Shinigami terhalang Cloudflare (pasang proxy atau scrape/cloudflare.js)");
   return normalize(items);
 }
 

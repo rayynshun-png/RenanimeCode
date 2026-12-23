@@ -4,13 +4,10 @@ Fungsi `scrape(input)` dan `sampleInput` tetap ada seperti aslinya; ditambah hel
 latest(), search(), detail(), chapter(), debug().
 
 Jaringan: langsung dulu -> proxy (scrape/net.js) -> bypass Cloudflare opsional bila ada
-`scrape/cloudflare.cjs` (ekspor `bypassCloudflare(url, { forceFresh }) -> { userAgent, cookieString }`).
+`scrape/cloudflare.js` (ekspor `bypassCloudflare(url, { forceFresh }) -> { userAgent, cookieString }`).
 Parser HTML ditulis defensif; bila daftar/poster kosong, lihat /api/komik/raw?p=<url> lalu sesuaikan parser.
 */
-import fs from "node:fs";
 import axios from "axios";
-import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
 import { netFetch, proxyCount } from "./net.js";
 
 export const BASE_URL = (process.env.KOMIKU_BASE || "https://komiku.org").replace(/\/+$/, "");
@@ -58,13 +55,7 @@ const ok = r => r && r.status >= 200 && r.status < 400 && !isChallenge(r.text, r
 
 let cfMod;
 function loadCf() {
-  if (cfMod !== undefined) return cfMod;
-  cfMod = null;
-  try {
-    const p = fileURLToPath(new URL("./cloudflare.cjs", import.meta.url));
-    if (fs.existsSync(p)) cfMod = createRequire(import.meta.url)(p);
-  } catch (e) { console.warn("cloudflare.cjs gagal dimuat:", e.message); }
-  return cfMod;
+  return (cfMod ??= import("./cloudflare.js").catch(e => { console.warn("cloudflare.js gagal dimuat:", e.message); return null; }));
 }
 
 const headersFor = (extra = {}) => ({
@@ -94,7 +85,7 @@ export async function getHtml(url) {
     } catch {}
   }
 
-  const cf = loadCf();
+  const cf = await loadCf();
   if (cf?.bypassCloudflare) {
     for (const forceFresh of [false, true]) {
       try {
@@ -104,7 +95,7 @@ export async function getHtml(url) {
       } catch (e) { console.warn("Bypass Cloudflare gagal:", e.message); }
     }
   }
-  const hint = isChallenge(last.text, last.status) ? " (terhalang Cloudflare; pasang proxy atau scrape/cloudflare.cjs)" : "";
+  const hint = isChallenge(last.text, last.status) ? " (terhalang Cloudflare; pasang proxy atau scrape/cloudflare.js)" : "";
   throw new Error(`Komiku HTTP ${last.status || "gagal"}${hint}`);
 }
 

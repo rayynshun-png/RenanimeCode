@@ -5,16 +5,13 @@ Antarmuka sama dengan komiku.js supaya server.js tinggal ganti import:
 
 Domain: env KIRYUU_BASE dulu, lalu v8.kiryuu.to -> v7 -> v6 -> kiryuu.io.
 Jaringan: langsung dulu -> proxy (scrape/net.js) -> bypass Cloudflare opsional bila ada
-`scrape/cloudflare.cjs` (ekspor `bypassCloudflare(url, { forceFresh }) -> { userAgent, cookieString }`).
+`scrape/cloudflare.js` (ekspor `bypassCloudflare(url, { forceFresh }) -> { userAgent, cookieString }`).
 
 CATATAN: parser ditulis defensif (tidak bergantung satu nama class) karena tema situs bisa berubah.
 Bila daftar/poster/chapter kosong, buka /api/komik/raw?p=<slug|url> untuk melihat hasil parse + potongan HTML,
 lalu sesuaikan parseList / parseDetail / parseChapterPanels.
 */
-import fs from "node:fs";
 import axios from "axios";
-import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
 import { netFetch, proxyCount } from "./net.js";
 
 const ENV_BASE = (process.env.KIRYUU_BASE || "").replace(/\/+$/, "");
@@ -70,13 +67,7 @@ const ok = r => r && r.status >= 200 && r.status < 400 && !isChallenge(r.text, r
 
 let cfMod;
 function loadCf() {
-  if (cfMod !== undefined) return cfMod;
-  cfMod = null;
-  try {
-    const p = fileURLToPath(new URL("./cloudflare.cjs", import.meta.url));
-    if (fs.existsSync(p)) cfMod = createRequire(import.meta.url)(p);
-  } catch (e) { console.warn("cloudflare.cjs gagal dimuat:", e.message); }
-  return cfMod;
+  return (cfMod ??= import("./cloudflare.js").catch(e => { console.warn("cloudflare.js gagal dimuat:", e.message); return null; }));
 }
 
 const headersFor = (base, extra = {}) => ({
@@ -112,7 +103,7 @@ async function getOne(base, path, extraHeaders = {}, signal) {
     } catch {}
   }
 
-  const cf = loadCf();
+  const cf = await loadCf();
   if (cf?.bypassCloudflare && !signal?.aborted) {
     for (const forceFresh of [false, true]) {
       try {
@@ -145,7 +136,7 @@ export async function getHtml(path, extraHeaders = {}) {
     }
     if (notFound) return notFound;
     failUntil = Date.now() + 45000;
-    const hint = isChallenge(last.text, last.status) ? " (terhalang Cloudflare; pasang proxy atau scrape/cloudflare.cjs)" : "";
+    const hint = isChallenge(last.text, last.status) ? " (terhalang Cloudflare; pasang proxy atau scrape/cloudflare.js)" : "";
     throw new Error(`Kiryuu HTTP ${last.status || "gagal"}${hint}`);
   } finally { clearTimeout(timer); }
 }

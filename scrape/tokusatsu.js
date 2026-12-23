@@ -4,12 +4,9 @@ Parser katalog diadaptasi dari scrape.mjs. Bagian detail/episode/stream bersifat
 defensif karena struktur halaman aslinya belum terlihat; lihat /api/toku/raw untuk debug.
 
 Jaringan: langsung dulu -> proxy (scrape/net.js) -> bypass Cloudflare opsional.
-Untuk bypass Cloudflare, taruh `scrape/cloudflare.cjs` (modul milikmu) yang mengekspor
+Untuk bypass Cloudflare, taruh `scrape/cloudflare.js` (modul milikmu) yang mengekspor
 `bypassCloudflare(url, { forceFresh }) -> { userAgent, cookieString }`.
 */
-import fs from "node:fs";
-import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
 import { netFetch, proxyCount } from "./net.js";
 
 export const BASE_URL = (process.env.TOKU_BASE || "https://www.tokusatsuindo.com").replace(/\/+$/, "");
@@ -152,13 +149,7 @@ const isChallenge = (html, status) =>
 
 let cfMod;
 function loadCf() {
-  if (cfMod !== undefined) return cfMod;
-  cfMod = null;
-  try {
-    const p = fileURLToPath(new URL("./cloudflare.cjs", import.meta.url));
-    if (fs.existsSync(p)) cfMod = createRequire(import.meta.url)(p);
-  } catch (e) { console.warn("cloudflare.cjs gagal dimuat:", e.message); }
-  return cfMod;
+  return (cfMod ??= import("./cloudflare.js").catch(e => { console.warn("cloudflare.js gagal dimuat:", e.message); return null; }));
 }
 
 const headersFor = (extra = {}) => ({ "User-Agent": UA, Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", "Accept-Language": "id,en-US;q=0.9,en;q=0.8", Referer: `${BASE_URL}/`, ...extra });
@@ -183,7 +174,7 @@ export async function getHtml(url) {
     if (last.status === 404 || (last.status >= 200 && last.status < 400 && !isChallenge(last.text, last.status))) return last;
   }
 
-  const cf = loadCf();
+  const cf = await loadCf();
   if (cf?.bypassCloudflare) {
     for (const forceFresh of [false, true]) {
       try {
@@ -193,7 +184,7 @@ export async function getHtml(url) {
       } catch (e) { console.warn("Bypass Cloudflare gagal:", e.message); }
     }
   }
-  const hint = isChallenge(last.text, last.status) ? " (terhalang Cloudflare; pasang proxy atau scrape/cloudflare.cjs)" : "";
+  const hint = isChallenge(last.text, last.status) ? " (terhalang Cloudflare; pasang proxy atau scrape/cloudflare.js)" : "";
   throw new Error(`Tokusatsu HTTP ${last.status || "gagal"}${hint}`);
 }
 
