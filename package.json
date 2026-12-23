@@ -11,7 +11,8 @@
     "express": "^4.21.2",
     "undici": "^6.21.0",
     "axios": "^1.7.9",
-    "jszip": "^3.10.1"
+    "jszip": "^3.10.1",
+    "puppeteer": "^24.0.0"
   },
   "optionalDependencies": {
     "sharp": "^0.33.5"

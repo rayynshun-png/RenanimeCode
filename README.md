@@ -39,7 +39,7 @@ Buka `http://localhost:3000`.
 - Tampil: beranda (rail "Komik terbaru", 30 judul) dan **tab Movie** (grid "Komik" di bawah daftar movie). "Lihat semua" membuka `#/list/komik/<tipe>/<hal>` dengan tab Movie menyala. Detail `#/kdetail/<slug>` dan pembaca `#/baca/<slug>/<chapter>` juga di bawah tab Movie. Bagian komik muncul sendiri belakangan bila sumber belum bisa diakses.
 - Pembaca: scroll vertikal ala webtoon, pilih chapter, posisi baca tersimpan, pintasan N/P. Gambar lewat `/api/image` dengan Referer sesuai sumber.
 - Favorit/riwayat komik di `localStorage` (`rena_kfav`, `rena_khist`, `rena_kpos`).
-- Proyek sudah ESM penuh (`"type": "module"`); satu-satunya `require` adalah `createRequire` untuk `cloudflare.cjs` opsional.
+- Proyek sudah ESM penuh (`"type": "module"`), termasuk `scrape/cloudflare.js`.
 
 ## Label kartu & sumber komik
 - Label di kiri atas kartu: Anime, Donghua, Movie (anime movie), Film (IDLIX), Drama, Manhwa, Manga (dari field `format` sumber komik). Diatur lewat field `label` di `server.js` (`labelFor`, `asLabel`); kartu memakai `s.label`.
@@ -56,13 +56,13 @@ Buka `http://localhost:3000`.
 - Sumber: tokusatsuindo.com (`scrape/tokusatsu.js`, parser katalog diadaptasi dari `scrape.mjs`). Ganti domain/bagian bawaan lewat env `TOKU_BASE` dan `TOKU_SECTION` (default `kamen-rider-2`).
 - Semua bagian (Kamen Rider, Ultraman, Super Sentai, dst) digabung jadi satu daftar "Tokusatsu", selang-seling; tambahan bagian lewat env `TOKU_SECTIONS` (pisah koma). Tampil di beranda (baris "Tokusatsu", ~4 halaman per bagian), halaman `#/list/toku/<bagian>/<hal>` (chip bagian diambil otomatis dari menu situs), dan ikut hasil pencarian. Detail & nonton memakai halaman anime yang sudah ada (`#/anime/toku-<slug>`, `#/watch/...`), jadi favorit, riwayat, dan pemutar ikut bekerja. Sumber `<iframe>` diputar sebagai embed; URL mp4/m3u8 diputar lewat pemutar bawaan.
 - API: `/api/list?kind=toku&value=<bagian>&page=`, `/api/toku/sections`, `/api/detail?slug=toku-<slug>`, `/api/toku/raw?p=<bagian|url>` (debug: hasil parse + potongan HTML).
-- Jaringan: langsung dulu, lalu proxy (`proxies.txt`), lalu bypass Cloudflare opsional bila ada `scrape/cloudflare.cjs` (ekspor `bypassCloudflare(url, { forceFresh })` -> `{ userAgent, cookieString }`, sama seperti di `scrape.mjs`).
+- Jaringan: langsung dulu, lalu proxy (`proxies.txt`), lalu bypass Cloudflare opsional bila ada `scrape/cloudflare.js` (ekspor `bypassCloudflare(url, { forceFresh })` -> `{ userAgent, cookieString }`, sama seperti di `scrape.mjs`).
 - Catatan: parser halaman detail/episode/stream bersifat umum (tautan episode, iframe, embed base64 di `<option>`). Bila episode atau stream kosong, buka `/api/toku/raw?p=<slug-halaman>` dan sesuaikan `detail()` / `extractStreams()` di `scrape/tokusatsu.js`.
 - Streaming tokusatsu: server membuka halaman embed tiap episode dan mencari URL m3u8/mp4 langsung (termasuk JS ber-packer dan iframe bersarang), lalu memutarnya di pemutar bawaan lewat `/api/video` (Referer diatur server). Embed asli tetap ada sebagai server cadangan (iframe). Bila situs/host video memblokir IP server, isi `proxies.txt` (lihat `proxies.txt.example`): halaman, gambar, dan video otomatis dicoba langsung dulu, lalu lewat proxy.
 
 ## Pembaruan tampilan
 - Chip bagian Tokusatsu (Kamen Rider, Super Sentai, Ultraman, dst) dan label per-franchise di kartu dihapus; semua kartu berlabel "Tokusatsu".
-- Beranda: spotlight & "Sedang tren" (populer) di paling atas, lalu baris "terbaru" (Ongoing, Tokusatsu, Donghua, Drama China, Movie). Baris Rekomendasi, Karakter Populer, dan Komik dihapus dari beranda.
+- Beranda: spotlight & "Sedang tren" (populer) di paling atas, lalu baris "terbaru" (Ongoing, Tokusatsu, Donghua, Movie). Baris Rekomendasi, Karakter Populer, dan Komik dihapus dari beranda.
 - UI detail anime & beranda meniru gaya aplikasi: halaman detail (`.dv`), daftar tren (`trendList`/`lcard`), kartu rail berlatar.
 - Beranda: Top 10 populer (bernomor), baris Anime Movie (Your Name, Tenki no Ko, dst via `MOVIE_SEEDS` di server.js), Movie & Special memakai kartu biasa. Detail anime: layout sendiri (hero banner, poster kecil, tab Episode/Ringkasan, petak nomor episode).
 
