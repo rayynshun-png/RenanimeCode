@@ -1407,19 +1407,19 @@ function stats() {
   if (Date.now() - statCache.at < 20e3) return statCache.map;
   const cm = new Map(), lk = new Map();
   for (const c of db.comments) { cm.set(c.uid, (cm.get(c.uid) || 0) + 1); lk.set(c.uid, (lk.get(c.uid) || 0) + c.likes.length); }
-  // hanya akun Google yang masuk peringkat; baca chapter komik = +20 XP (sekali per chapter)
+  // hanya akun Google yang masuk peringkat; baca chapter komik = +40 XP (sekali per chapter)
   const rows = Object.values(db.users).filter(u => u.google).map(u => {
     const comments = cm.get(u.id) || 0, reads = u.reads || 0;
-    const xp = Math.max(0, (u.bonusXp || 0) + reads * 20 + comments * 20 + (lk.get(u.id) || 0) * 5 + (u.hist || []).filter(h => !String(h.slug).startsWith("komik-")).length * 15 + (u.favs?.length || 0) * 3);
+    const xp = Math.max(0, (u.bonusXp || 0) + reads * 40 + comments * 40 + (lk.get(u.id) || 0) * 10 + (u.hist || []).filter(h => !String(h.slug).startsWith("komik-")).length * 30 + (u.favs?.length || 0) * 10);
     return { id: u.id, comments, reads, xp };
   }).sort((a, b) => b.xp - a.xp || a.id.localeCompare(b.id));
   const map = new Map(); let k = 0; rows.forEach(r => map.set(r.id, { ...r, rank: db.users[r.id].banned ? 0 : ++k }));
   statCache = { at: Date.now(), map };
   return map;
 }
-// kurva level landai: Lv 100 = ~12,8rb XP, Lv 500 = ~164rb XP (bukan miliaran)
-const xpAt = lv => { const n = Math.max(0, lv - 1); return 80 * n + Math.floor(n * n / 2); }; // XP minimum untuk mencapai level lv
-const levelOf = xp => { xp = Math.max(0, Number(xp) || 0); let lv = Math.max(1, 1 + Math.floor(Math.sqrt(6400 + 2 * xp) - 80)); while (xpAt(lv + 1) <= xp) lv++; while (lv > 1 && xpAt(lv) > xp) lv--; return lv; };
+// kurva level ringan: Lv 45 = ~2,2rb XP, Lv 100 = ~6,4rb XP
+const xpAt = lv => { const n = Math.max(0, lv - 1); return 40 * n + Math.floor(n * n / 4); }; // XP minimum untuk mencapai level lv
+const levelOf = xp => { xp = Math.max(0, Number(xp) || 0); let lv = Math.max(1, 1 + Math.floor(Math.sqrt(6400 + 4 * xp) - 80)); while (xpAt(lv + 1) <= xp) lv++; while (lv > 1 && xpAt(lv) > xp) lv--; return lv; };
 const progOfXp = xp => { const lv = levelOf(xp), a = xpAt(lv), b = xpAt(lv + 1); return { level: lv, from: a, to: b, pct: Math.max(0, Math.min(100, Math.round((xp - a) / (b - a) * 100))) }; };
 const PREMIUM = { 9: { name: "Kitsune Neon", price: 500 }, 10: { name: "Kitsune Emas", price: 500 }, 11: { name: "Kitsune Api", price: 500 }, 12: { name: "Kitsune Bulan", price: 500 }, 13: { name: "Sakura Hanami", price: 400 }, 14: { name: "Sakura Fubuki", price: 400 }, 15: { name: "Sakura Ranting", price: 400 }, 16: { name: "Natal Santa", price: 0, event: "natal" }, 17: { name: "Natal Rusa", price: 0, event: "natal" }, 18: { name: "Sakura Yozakura", price: 450 }, 19: { name: "Sakura Mankai", price: 450 }, 20: { name: "Lampion Imlek", price: 450 }, 21: { name: "Naga Giok", price: 450 }, 22: { name: "Ombak Samudra", price: 450 }, 23: { name: "Terumbu Karang", price: 450 }, 24: { name: "Galaksi Nebula", price: 450 }, 25: { name: "Orbit Planet", price: 450 }, 26: { name: "Lolipop", price: 450 }, 27: { name: "Donat", price: 450 }, 28: { name: "Stroberi Susu", price: 450 }, 29: { name: "Permen Kapas", price: 450 }, 30: { name: "Balon Udara", price: 450 }, 31: { name: "Pelangi", price: 450 }, 32: { name: "Pesawat Kertas", price: 450 }, 33: { name: "Matahari Pagi", price: 450 }, 34: { name: "Kipas Merah", price: 450 }, 35: { name: "Petasan Imlek", price: 450 }, 36: { name: "Ubur-ubur", price: 450 }, 37: { name: "Mutiara Laut", price: 450 }, 38: { name: "Astronot", price: 450 }, 39: { name: "Komet", price: 450 } };
 // event musiman: border event gratis diklaim selama periode berlangsung (WIB), tetap milik pemain setelahnya
@@ -1942,8 +1942,10 @@ app.post("/api/xp/read", send(req => {
   u.reads = (u.reads || 0) + 1;
   statCache.at = 0; saveDb();
   const st = stats().get(uid);
-  return { gained: 20, xp: st.xp, level: levelOf(st.xp) };
+  return { gained: 40, xp: st.xp, level: levelOf(st.xp) };
 }));
+// nilai XP berubah: mulai ulang titik awal peringkat harian/mingguan/bulanan, supaya tidak ada kenaikan palsu
+if (db.xpVer !== 2) { delete db.snap; db.xpVer = 2; saveDb(); }
 // XP per periode (WIB): selisih total XP sekarang dengan total di awal hari/minggu/bulan
 function periodBase() {
   const d = new Date(Date.now() + 7 * 36e5), day = d.toISOString().slice(0, 10);
@@ -2171,6 +2173,7 @@ app.post("/api/admin/db/restore", send(req => {
   if (!Array.isArray(next.comments)) next.comments = [];
   if (!Array.isArray(next.chat)) next.chat = [];
   if (!Array.isArray(next.notices)) next.notices = [];
+  if (next.xpVer !== 2) { delete next.snap; next.xpVer = 2; }
   next.maintenance = db.maintenance; // memulihkan data tidak boleh mengubah status maintenance
   for (const k of Object.keys(db)) delete db[k];
   Object.assign(db, next);
