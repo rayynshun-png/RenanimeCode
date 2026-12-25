@@ -117,26 +117,39 @@ const cardImg = s => s.poster ? posterImg(s).replace("this.closest('.poster, .sc
 const card = (s, href, sub, pct) => !s.poster || (s.mediaType === "movie" && isBad(s.id || s.detailId)) ? "" : (seriesIndex.has(s.slug) && s.type === undefined || seriesIndex.set(s.slug, s), `<a class="card" ${s.mediaType === "movie" ? `data-bad="${esc(s.id || s.detailId)}"` : ""} href="${href || (s.mediaType === "movie" ? `#/movie/${enc(s.id || s.detailId)}` : s.mediaType === "komik" ? `#/kdetail/${enc(s.slug)}` : s.mediaType === "drama" ? `#/drama/${enc(s.id)}` : `#/anime/${enc(s.slug)}`)}"><div class="poster">${cardImg(s)}${s.label || s.type || s.status ? `<span class="badge">${esc(s.label || s.type || s.status)}</span>` : ""}${s.rating ? `<span class="rate">${ic("star")}${esc(s.rating)}</span>` : ""}<span class="hover">${ic("play")}</span>${pct ? `<div class="prog"><i style="width:${pct}%"></i></div>` : ""}</div><h3>${esc(s.title)}</h3>${sub || ""}</a>`);
 // ---------- kartu lebar (gaya Rekomendasi) untuk Ongoing ----------
 const wideCard = s => {
+  const mt = s.mediaType, movie = mt === "movie";
+  if (movie && isBad(s.id || s.detailId)) return "";
+  const href = movie ? `#/movie/${enc(s.id || s.detailId)}` : mt === "komik" ? `#/kdetail/${enc(s.slug)}` : mt === "drama" ? `#/drama/${enc(s.id)}` : `#/anime/${enc(s.slug)}`;
+  const pic = mt === "komik" ? `<img loading="lazy" src="${esc(kimg(s.poster))}" alt="${esc(s.title)}" onerror="this.remove()">`
+    : movie ? posterImg(s).replace("this.closest('.poster, .schedule-poster, .detail-poster')?.classList.add('image-failed');this.removeAttribute('src')", "const c=this.closest('.wcard');window.__markBad(c.dataset.bad);c.remove()")
+    : posterImg(s);
   seriesIndex.has(s.slug) || seriesIndex.set(s.slug, s);
   const gen = (s.genres || []).slice(0, 3).map(g => `<span class="wg">${esc(typeof g === "object" ? g.name || g.title || "" : g)}</span>`).join("");
-  const up = s.provider === "otakudesu";
+  const up = s.provider === "anilist";
   const n = up ? "" : epNum(s.totalEps || s.latestEp);
   const when = up && s.start ? fmtDate(s.start) : s.year;
-  return `<a class="wcard" href="#/anime/${enc(s.slug)}" data-w="${esc(s.slug)}"><div class="wposter">${posterImg(s)}<span class="ep-badge" data-wb ${n ? "" : "hidden"}>EPS ${esc(n)}</span></div>
-    <div class="wbody"><div class="wchips"><span class="wchip" data-ws>${esc(s.status || "Ongoing")}</span>${when ? `<span class="wdate">${esc(when)}</span>` : ""}</div>
+  return `<a class="wcard" href="${href}" data-w="${esc(s.slug)}" ${movie ? `data-bad="${esc(s.id || s.detailId)}"` : ""}><div class="wposter">${pic}<span class="ep-badge" data-wb ${n ? "" : "hidden"}>EPS ${esc(n)}</span></div>
+    <div class="wbody"><div class="wchips"><span class="wchip" data-ws>${esc(s.status || s.label || s.type || "Ongoing")}</span>${when ? `<span class="wdate">${esc(when)}</span>` : ""}</div>
     <h3>${esc(s.title)}</h3><div class="wgens" data-wg>${gen}</div>
-    <div class="wmeta" data-wm>${[s.studio ? esc(s.studio) : "", s.rating ? `${ic("star")}${esc(s.rating)}` : ""].filter(Boolean).join('<i>•</i>')}</div>
+    <div class="wmeta" data-wm>${[s.studio ? esc(s.studio) : "", s.latest ? esc(s.latest) : "", s.rating ? `${ic("star")}${esc(s.rating)}` : ""].filter(Boolean).join('<i>•</i>')}</div>
     <p class="wsyn" data-wy>${esc(s.synopsis || "")}</p></div></a>`;
 };
 const wideList = list => `<div class="wlist">${list.filter(s => s.poster).map(wideCard).join("")}</div>`;
 function fillWide(list) {
-  const todo = list.filter(s => s.poster && (!(s.genres || []).length || !s.synopsis || (s.provider !== "otakudesu" && !epNum(s.totalEps || s.latestEp))));
+  const todo = list.filter(s => s.poster && (s.mediaType === "movie" ? !s.synopsis : !(s.genres || []).length || !s.synopsis || (s.provider !== "anilist" && !epNum(s.totalEps || s.latestEp))));
   let i = 0;
   const worker = async () => {
     while (i < todo.length) {
       const s = todo[i++];
       try {
-        const { series: d, episodes } = await getDetail(s.slug);
+        let d, episodes;
+        if (s.mediaType === "drama") { d = await api(`/api/drama?slug=${enc(s.id)}`); episodes = (d.episodes || []).map(n => ({ episode: n })); }
+        else if (s.mediaType === "movie") d = await api(`/api/movie-detail?id=${enc(s.id || s.detailId)}`);
+        else if (s.mediaType === "komik") {
+          const k = await api(`/api/komik/detail?slug=${enc(s.slug)}`);
+          const g = Array.isArray(k.genre) ? k.genre : String(k.genre || "").split(",").map(x => x.trim()).filter(Boolean);
+          d = { genres: g, synopsis: k.synopsis || k.description || "", studio: k.author };
+        } else ({ series: d, episodes } = await getDetail(s.slug));
         const el = view.querySelector(`[data-w="${CSS.escape(s.slug)}"]`); if (!el) continue;
         const eps = episodes || [], mx = eps.reduce((m, e) => Math.max(m, parseFloat(epNum(e.episode)) || 0), 0) || eps.length;
         const bd = el.querySelector("[data-wb]"); if (bd && mx) { bd.textContent = `EPS ${mx}`; bd.hidden = false; }
@@ -146,13 +159,14 @@ function fillWide(list) {
       } catch {}
     }
   };
-  for (let k = 0; k < 3; k++) worker();
+  // drama lewat Cloudflare di server: ambil satu-satu saja
+  for (let k = 0; k < (list[0]?.mediaType === "drama" ? 1 : 3); k++) worker();
 }
 const wideRow = (title, list, more) => list?.length ? `<section class="sec"><div class="sec-head"><h2>${title}</h2>${more ? `<a href="${more}">Lihat semua${ic("chev-r")}</a>` : ""}</div>${wideList(list.slice(0, 6))}</section>` : "";
 const row = (title, list, more) => list?.length ? `<section class="sec"><div class="sec-head"><h2>${title}</h2>${more ? `<a href="${more}">Lihat semua${ic("chev-r")}</a>` : ""}</div><div class="rail">${list.map(s => card(s)).join("")}</div></section>` : "";
 const topList = (list, more) => { const l = (list || []).filter(x => x.poster).slice(0, 10); return l.length ? `<section class="sec"><div class="sec-head"><div><h2>Trending minggu ini</h2><p class="sub">Anime yang lagi ramai ditonton minggu ini</p></div><a href="${more}">Lihat semua${ic("chev-r")}</a></div><div class="rail toprail">${l.map((x, i) => `<div class="topitem"><b class="rk">${i + 1}</b>${card(x)}</div>`).join("")}</div></section>` : ""; };
 const page = html => `<div class="wrap page">${html}</div>`;
-const spinner = (txt = "Memuat…") => `<div class="state loader"><div class="spin"><i></i><i></i><i></i><b></b></div><p>${txt}</p></div>`;
+const spinner = (txt = "Memuat…") => `<div class="state loader" role="status" aria-label="${txt}"><div class="spin"></div></div>`;
 const loading = () => { view.innerHTML = spinner(); };
 const pageFail = e => { view.innerHTML = page(`<div class="state err">Yah, gagal dimuat: ${esc(e.message)}<br><br><button class="btn" onclick="route()">Coba lagi</button></div>`); };
 
@@ -172,7 +186,7 @@ function buildSpotlight(items) {
       <div class="spot-bg" style="background-image:url('${esc(img(s.banner || s.poster))}')"></div>
       <div class="spot-body">
         <span class="spot-rank">#${i + 1} Spotlight</span>
-        <h1>${esc(s.title)}</h1>
+        <h1><span class="spot-led" data-led-at="0.15">${esc(s.title)}</span></h1>
         ${meta ? `<div class="spot-meta">${meta}</div>` : ""}
         ${s.synopsis ? `<p>${esc(s.synopsis)}</p>` : ""}
         <div class="spot-actions">
@@ -261,24 +275,86 @@ async function fillLeader() {
     const u = e.target.closest("[data-user]"); if (u) showUserCard(u.dataset.user);
   };
 }
+// ---------- beranda: hero, kategori, trending, update, koleksi ----------
+const hxHead = (icon, title, more) => `<div class="hx-head"><h2>${ic(icon)}${title}</h2><a href="${more}">Lihat Semua${ic("chev-r")}</a></div>`;
+function hxHero(items) {
+  const list = items.filter(s => s.banner || s.poster).slice(0, 5);
+  if (!list.length) return "";
+  const slides = list.map(s => { seriesIndex.set(s.slug, s); return `<article class="hx-slide tk">
+    <div class="tk-art" style="background-image:url('${esc(img(s.banner || s.poster))}')"><h1>${esc(s.title)}</h1></div>
+    <div class="tk-stub">${s.synopsis ? `<p>${esc(s.synopsis)}</p>` : "<p>Lagi ramai ditonton.</p>"}<a href="#/anime/${enc(s.slug)}" aria-label="Tonton ${esc(s.title)}">${ic("play")}Tonton</a></div></article>`; }).join("");
+  return `<section class="hx-hero" aria-label="Anime trending"><div class="hx-frame tk-frame"><div class="hx-track" id="hxTrack">${slides}</div><span class="tk-count" id="hxCount">1 / ${list.length}</span></div>
+    <div class="hx-dots tk-bars">${list.map((s, i) => `<button type="button" class="${i ? "" : "on"}" data-go="${i}" aria-label="${esc(s.title)}"></button>`).join("")}</div></section>`;
+}
+function initHxHero() {
+  const t = $("#hxTrack"); if (!t) return;
+  const dots = $$(".hx-dots button"), n = dots.length;
+  const at = () => Math.round(t.scrollLeft / (t.clientWidth || 1));
+  const go = i => t.scrollTo({ left: i * t.clientWidth, behavior: "smooth" });
+  t.addEventListener("scroll", () => { const i = at(); $("#hxCount").textContent = `${i + 1} / ${n}`; dots.forEach((d, k) => d.classList.toggle("on", k === i)); }, { passive: true });
+  dots.forEach((d, i) => d.onclick = () => go(i));
+  clearInterval(initHxHero.t);
+  if (n < 2 || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  let touched = 0;
+  t.addEventListener("pointerdown", () => { touched = Date.now(); });
+  initHxHero.t = setInterval(() => { if (!t.isConnected) return clearInterval(initHxHero.t); if (!document.hidden && Date.now() - touched > 8000) go((at() + 1) % n); }, 6000);
+}
+const CAT_ICONS = {
+  rank: '<path d="M4 20v-7h5v7M9 20V6h6v14M15 20v-10h5v10M3 20h18"/>',
+  find: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>',
+  dm: '<path d="M21 4 3 11l7 3 3 7zM10 14 21 4"/>',
+  shop: '<path d="M5 8h14l-1 12H6zM9 10V7a3 3 0 0 1 6 0v3"/>',
+  tv: '<rect x="3" y="7" width="18" height="12" rx="2"/><path d="m8 3 4 4 4-4"/>',
+  reel: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 4v16M16 4v16"/>',
+  clap: '<circle cx="12" cy="12" r="9"/><path d="m10 8.5 5 3.5-5 3.5z"/>',
+  manga: '<path d="M12 7C9 5 6 5 3 6v13c3-1 6-1 9 1 3-2 6-2 9-1V6c-3-1-6-1-9 1v13"/>'
+};
+const catIcon = n => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${CAT_ICONS[n]}</svg>`;
+const hxCats = () => `<nav class="hx-cats" aria-label="Kategori">${[["tv", "Anime", "ongoing"], ["reel", "Film", "movie"], ["clap", "Drama", "drakor"], ["manga", "Manga", "komik"]].map(([i, l, k]) => `<a href="#/list/${k}/-/1">${catIcon(i)}<span>${l}</span></a>`).join("")}</nav>`;
+function hxTrending(list) {
+  const l = (list || []).filter(s => s.poster).slice(0, 10);
+  if (!l.length) return "";
+  return `<section class="hx-sec">${hxHead("spark", "Trending", "#/list/trending/-/1")}<div class="hx-rail">${l.map(s => { seriesIndex.set(s.slug, s); return `<a class="hx-card" href="#/anime/${enc(s.slug)}">${posterImg(s)}${s.type ? `<span class="hx-type">${esc(s.type)}</span>` : ""}<div><b>${esc(s.title)}</b>${s.rating ? `<span>${ic("star")}${esc(s.rating)}</span>` : ""}</div></a>`; }).join("")}</div></section>`;
+}
+function hxUpdates(list) {
+  const l = (list || []).filter(s => s.poster).slice(0, 3);
+  if (!l.length) return "";
+  return `<section class="hx-sec">${hxHead("calendar", "Update Terbaru", "#/list/ongoing/-/1")}<div class="hx-ups">${l.map(s => { seriesIndex.set(s.slug, s); const n = epNum(s.latestEp); return `<a class="hx-up" href="#/anime/${enc(s.slug)}"><img loading="lazy" src="${esc(img(s.banner || s.poster))}" alt="" onerror="this.style.visibility='hidden'"><span class="hx-ut"><b>${esc(s.title)}</b><small data-hxep="${esc(s.slug)}">${n ? `Episode ${esc(n)}` : "Memeriksa episode…"}</small></span><em>${esc(dayKey(s.airingDay) || "Baru")}</em><i>${ic("play")}</i></a>`; }).join("")}</div></section>`;
+}
+function fillHxEps(list) {
+  (list || []).filter(s => s.poster).slice(0, 3).filter(s => !epNum(s.latestEp)).forEach(async s => {
+    let n = 0;
+    try { const { episodes } = await getDetail(s.slug); n = (episodes || []).reduce((m, e) => Math.max(m, parseFloat(epNum(e.episode)) || 0), 0); } catch {}
+    const el = view.querySelector(`[data-hxep="${CSS.escape(s.slug)}"]`); if (el) el.textContent = n ? `Episode ${n}` : "Lihat episode";
+  });
+}
+// data beranda disimpan di perangkat: tampil langsung, diperbarui di belakang
+const HOME_KEY = "rena_home";
+let homeData = (() => { try { return JSON.parse(localStorage.getItem(HOME_KEY)); } catch { return null; } })(), homeReq = null;
+const fetchHome = () => homeReq ||= api("/api/home").then(d => { homeData = d; try { localStorage.setItem(HOME_KEY, JSON.stringify(d)); } catch {} return d; }).finally(() => { homeReq = null; });
 async function home() {
-  loading();
-  const d = await api("/api/home");
+  let d = homeData;
+  const fresh = fetchHome();
+  if (d) fresh.catch(() => {});
+  else {
+    loading();
+    const here = location.hash;
+    window.homeReady = fresh.catch(() => {});
+    d = await fresh;
+    if (location.hash !== here) return;
+  }
   // spotlight = anime populer (trending); banner hanya cadangan bila trending kosong
   const popular = (d.trending?.length ? d.trending : d.banners) || [];
-  const hero = buildSpotlight(popular);
+  const hero = hxHero(popular);
   const hist = readHist().slice(0, 14);
   const cont = hist.length
     ? `<section class="sec"><div class="sec-head"><h2>Lanjut nonton &amp; baca</h2><a href="#/riwayat">Riwayat${ic("chev-r")}</a></div><div class="rail">${hist.map(x => card(x, histHref(x), `<small>${esc(histSub(x))}</small>`, progOf(x))).join("")}</div></section>`
     : "";
-  const quick = `<div class="qk"><a class="qk-b" href="#/ranking">${ic("trophy")}<span>Leaderboard</span></a><button type="button" class="qk-b" id="homeSearch">${ic("search2")}<span>Pencarian</span></button><a class="qk-b" id="frBtn" href="#/teman">${ic("send")}<span>Pesan antar teman</span></a><a class="qk-b qk-shop" href="#/border">${ic("sticker")}<span>Toko Border &amp; Koin</span><em>Beli border keren</em></a></div>`;
+  const quick = `<nav class="pin" aria-label="Pintasan"><a href="#/ranking"><i>${catIcon("rank")}</i><span>Peringkat</span></a><button type="button" id="homeSearch"><i>${catIcon("find")}</i><span>Cari</span></button><a id="frBtn" href="#/teman"><i>${catIcon("dm")}</i><span>DM</span></a><a href="#/border"><i>${catIcon("shop")}</i><span>Shop</span></a></nav>`;
   const chatSec = `<a class="hc" href="#/chat" id="homeChat" aria-label="Buka chat publik"><div class="hc-empty">Memuat chat…</div></a>`;
-  view.innerHTML = hero + `<div class="wrap ${hero ? "pull" : "page"}">` +
-    quick + chatSec +
-    `<section class="sec"><a href="#/gacha" style="position:relative;display:flex;align-items:center;gap:14px;padding:18px;border-radius:24px;text-decoration:none;color:#fff;background:radial-gradient(circle at 15% 0,#e0465a,transparent 55%),linear-gradient(135deg,#7d0f24,#0d3b2a);box-shadow:inset 0 1px 0 #fff3,0 10px 30px #0006"><span style="font-size:44px;filter:drop-shadow(0 6px 8px #0008)">🎄</span><span style="flex:1"><b style="display:block;font-size:19px;color:#ffe59a">Gacha Natal</b><small style="opacity:.8">Buka kado, dapat tontonan acak</small></span><span style="font-size:30px">🎁</span></a></section>` +
+  view.innerHTML = `<div class="wrap page hx">` + hero + hxCats() + hxTrending(d.trending) + hxUpdates(d.ongoing) + quick + chatSec +
     cont +
     row("Favoritmu", readFav().slice(0, 20), "#/favorit") +
-    topList(d.trending, "#/list/trending/-/1") +
     `<section class="sec" id="homeChars" hidden></section>` +
     `<section class="sec" id="homeLb"><div class="state">Memuat peringkat…</div></section>` +
     row("Anime Movie", d.animeMovies, "#/list/animemovie/-/1") +
@@ -291,7 +367,8 @@ async function home() {
     row("Movie terbaru", d.movies, "#/list/movie/-/1") +
     `</div>`;
   $("#homeSearch").onclick = openSearch;
-  initSpotlight();
+  initHxHero();
+  fillHxEps(d.ongoing);
   fillLeader();
   fillWide((d.ongoing || []).slice(0, 6));
   fillWide((d.upcoming || []).slice(0, 6));
@@ -349,20 +426,11 @@ async function movieView(id) {
     m.year && { label: "Tahun", val: m.year }
   ].filter(Boolean);
   view.innerHTML = `
-  <div class="detail-hero">
-    <div class="detail-bg" style="background-image:url('${esc(bg)}')"></div>
-    <div class="wrap detail-inner">
-      <div class="detail-poster">${posterImg(m)}</div>
-      <div class="detail-info">
-        <h1>${esc(m.title)}</h1>
-        ${m.rating ? `<div class="detail-score">${ic("star")}${esc(m.rating)}</div>` : ""}
-        <div class="meta-grid">${metaItems.map(x => `<div class="meta-item"><label>${esc(x.label)}</label><span>${esc(x.val)}</span></div>`).join("")}</div>
-        <p class="syn">${esc(m.synopsis) || "Sinopsis belum tersedia."}</p>
-        <div class="detail-actions">
-          <button type="button" class="btn lg" id="moviePlay">${ic("play")}Mulai nonton</button>
-        </div>
-      </div>
-    </div>
+  <div class="dt dt2" style="--cover:url('${esc(bg)}')">
+    ${dtTop()}
+    ${dtHead({ title: m.title, poster: posterImg(m), rating: m.rating, type: "Movie", status: m.year, syn: m.synopsis })}
+    <div class="dt-act"><button type="button" class="btn lg dt-play" id="moviePlay">${ic("play")}Tonton sekarang</button></div>
+    <h3 class="dt-h">Ringkasan</h3><p class="dt-syn">${esc(m.synopsis) || "Sinopsis belum tersedia."}</p>
   </div>
   <div class="wrap ep-block" id="movieWatch" hidden>
     <div class="player" id="moviePlayer"><div class="state">Menyiapkan streaming…</div></div>
@@ -459,17 +527,21 @@ const KIND_TITLE = { upcoming: "Upcoming Anime", trending: "Trending minggu ini"
 async function listView(kind, value, pg, titleOverride) {
   loading();
   const v = value === "-" ? "" : value;
-  const isToku = kind === "toku", isKomik = kind === "komik", isWide = kind === "ongoing" || kind === "upcoming";
-  const fetchPage = n => isKomik ? api(`/api/komik/list?type=${enc(v)}&page=${n}`) : api(`/api/list?kind=${enc(kind)}&value=${enc(v)}&page=${n}${kind === "search" ? "&komik=1" : ""}`);
-  const items = await fetchPage(pg);
+  const isToku = kind === "toku", isKomik = kind === "komik", isWide = !!KIND_TITLE[kind];
+  const fetchPage = n => isKomik ? api(`/api/komik/list?type=${enc(v)}&page=${n}`).then(l => l.map(x => ({ ...x, mediaType: "komik" }))) : api(`/api/list?kind=${enc(kind)}&value=${enc(v)}&page=${n}${kind === "search" ? "&komik=1" : ""}`);
+  const [items, spot] = await Promise.all([fetchPage(pg), KIND_TITLE[kind] ? api("/api/home").then(d => (d.trending?.length ? d.trending : d.banners) || []).catch(() => []) : []]);
   const tokuSecs = isKomik ? `<div class="kinds">${[["-", "Semua"], ["manga", "Manga"], ["manhwa", "Manhwa"], ["manhua", "Manhua"]].map(([k, l]) => `<a class="genre-chip ${(v || "-") === k ? "on" : ""}" href="#/list/komik/${k}/1">${l}</a>`).join("")}</div>` : "";
   const title = titleOverride || (kind === "toku" ? "Tokusatsu" : kind === "genre" ? `Genre: ${esc(v)}` : KIND_TITLE[kind] || kind);
-  const kinds = KIND_TITLE[kind] ? `<nav class="fmt-bar" aria-label="Format"><div class="fmt-in">${Object.entries(KIND_TITLE).map(([k, t]) => `<a class="fmt-b ${k === kind ? "on" : ""}" href="#/list/${k}/-/1">${t}</a>`).join("")}</div></nav>` : "";
-  const one = s => isKomik ? kcard(s) : card(s);
+  const chipIc = { upcoming: "calendar", trending: "star", ongoing: "calendar", movie: "play", donghua: "tv", animemovie: "clap", toku: "spark", drakor: "clap", recommendation: "star", komik: "manga" };
+  const kinds = KIND_TITLE[kind] ? `<nav class="fmt-bar" aria-label="Format"><div class="fmt-in">${Object.entries(KIND_TITLE).map(([k, t]) => `<a class="fmt-b ${k === kind ? "on" : ""}" href="#/list/${k}/-/1">${ic(chipIc[k])}${t}</a>`).join("")}</div></nav>` : "";
+  const meta = s => { const y = s.year || (String(s.title).match(/\((\d{4})\)/) || [])[1]; return `<div class="lvx-meta">${y ? `<span>${ic("calendar")}${esc(y)}</span>` : ""}${s.rating ? `<span>${ic("star")}${esc(s.rating)}</span>` : ""}<i>${ic("play")}</i></div></a>`; };
+  const one = s => isKomik ? kcard(s) : card(s).replace(/<\/a>$/, () => meta(s));
   const body = items.length
     ? (isWide ? `<div class="wlist" id="lvList">${items.filter(s => s.poster).map(wideCard).join("")}</div>` : `<div class="grid" id="lvList">${items.map(one).join("")}</div>`)
     : '<div class="state">Tidak ada hasil.</div>';
-  view.innerHTML = page(`<h2 class="t" style="margin-bottom:14px">${title}</h2>` + kinds + tokuSecs + body + `<div class="lv-more" id="lvMore" style="text-align:center;padding:18px;opacity:.6;font-size:13px"></div>`);
+  view.innerHTML = page(`<div class="lvx"><div class="lvx-head">${hxHero(spot)}<div class="list-title-row"><div><h2 class="t">${ic("clap")}${title}</h2><small>Koleksi ${title}, siap ditonton!</small></div></div></div>` + kinds + tokuSecs + body + `<div class="lv-more" id="lvMore" style="text-align:center;padding:18px;opacity:.6;font-size:13px"></div></div>`);
+  const loadedItems = [...items];
+  initHxHero();
   if (isWide) fillWide(items);
   { const fi = $(".fmt-in"), fo = $(".fmt-b.on", fi || document); if (fi && fo) fi.scrollLeft = fo.offsetLeft - (fi.clientWidth - fo.offsetWidth) / 2; }
   const list = $("#lvList"), more = $("#lvMore");
@@ -487,6 +559,7 @@ async function listView(kind, value, pg, titleOverride) {
       const more_ = (await fetchPage(next++)).filter(s => { const k = keyOf(s); if (seen.has(k)) return false; seen.add(k); return true; });
       if (!more.isConnected) return io.disconnect();
       if (!more_.length) { done = true; more.textContent = "Sudah sampai akhir"; io.disconnect(); return; }
+      loadedItems.push(...more_);
       list.insertAdjacentHTML("beforeend", more_.map(s => isWide ? wideCard(s) : one(s)).join(""));
       if (isWide) fillWide(more_);
       more.textContent = "";
@@ -550,6 +623,37 @@ async function loadRelated(s, slug) {
     : '<div class="rel-none">Belum ada sequel atau lanjutan yang ditemukan untuk anime ini.</div>';
 }
 
+// ---------- tampilan detail seragam ----------
+// ingat apakah halaman stream dibuka dari halaman detail
+let fromDetail = false;
+addEventListener("hashchange", e => {
+  const old = new URL(e.oldURL).hash;
+  if (location.hash.startsWith("#/watch/") && !old.startsWith("#/watch/")) fromDetail = old.startsWith("#/anime/");
+});
+const goBackHome = () => history.length > 1 ? history.back() : (location.hash = "#/");
+const dtTop = () => `<div class="dt-hero"><button type="button" class="dt-ic" data-back aria-label="Kembali">${ic("arrow-l")}</button><button type="button" class="dt-ic" data-find aria-label="Cari">${ic("search")}</button></div>`;
+function dtHead({ title, poster, rating, type, status, syn }) {
+  const chip = (i, x) => x ? `<span class="dt-chip">${ic(i)}${esc(x)}</span>` : "";
+  return `<div class="dt-head"><div class="dt-poster">${poster}</div><div class="dt-id"><h1>${esc(title)}</h1><div class="dt-meta">${rating ? `<span class="dt-rate">${ic("star")}${esc(rating)}</span>` : ""}${chip("clap", type)}${chip("check", status)}</div>${syn ? `<p class="dt-short">${esc(syn)}</p>` : ""}</div></div>`;
+}
+const dtTab = (t, i, label, n = "", on) => `<button type="button" ${on ? 'class="on"' : ""} data-t="${t}">${ic(i)}<span>${label}</span><em>${n}</em></button>`;
+addEventListener("click", e => {
+  if (e.target.closest("[data-wvq]")) $("#wvQ")?.click();
+  if (e.target.closest("[data-wvs]")) $("#wvS")?.click();
+  if (e.target.closest("[data-back]")) { if (location.hash.startsWith("#/anime/")) location.replace("#/"); else goBackHome(); }
+  else if (e.target.closest("[data-find]")) openSearch();
+});
+
+// ---------- daftar episode/bab (detail) ----------
+const SEEN_KEY = "rena_seen_v1";
+const seenKey = h => { try { return decodeURIComponent(h); } catch { return h; } };
+const chRow = (href, title, sub = "", off, cover = "") => `<a class="rel-row chl ${off ? "off" : store.get(SEEN_KEY, []).includes(seenKey(href)) ? "read" : ""}" href="${href}"><div class="rel-p">${cover ? `<img loading="lazy" src="${esc(cover)}" alt="" onerror="this.remove()">` : ""}</div><div class="rel-i"><h3>${esc(title)}</h3>${sub ? `<p>${esc(sub)}</p>` : ""}</div>${ic("chev-r")}</a>`;
+addEventListener("hashchange", () => {
+  if (!/^#\/(watch|baca|drama)\/[^/]+\/./.test(location.hash)) return;
+  const k = seenKey(location.hash), list = store.get(SEEN_KEY, []);
+  if (!list.includes(k)) store.set(SEEN_KEY, [...list, k].slice(-3000));
+});
+
 async function animeView(slug) {
   loading();
   const { series: s, episodes: eps } = await getDetail(slug);
@@ -563,23 +667,15 @@ async function animeView(slug) {
   const facts = [s.type, s.status, s.year, s.studio].filter(Boolean).map(x => `<span>${esc(x)}</span>`).join("");
   const syn = s.synopsis || "Sinopsis belum tersedia.";
   const thumbFor = e => e.thumb || s.banner || s.poster || "";
-  const tiles = eps.map(e => `<a class="ep-row ${e.streams.length ? (e.episode === start ? "on" : "") : "off"}" href="#/watch/${enc(slug)}/${enc(e.episode)}"><div class="ep-th">${thumbFor(e) ? `<img loading="lazy" src="${esc(img(thumbFor(e)))}" alt="" onerror="this.remove()">` : ""}<span class="ep-pl">${e.streams.length ? ic("play") : ""}</span></div><div class="ep-tx"><strong>Episode ${esc(e.episode)}</strong>${fmtDate(e.date) ? `<small>${esc(fmtDate(e.date))}</small>` : (e.title && e.title !== e.episode ? `<small>${esc(e.title)}</small>` : "")}</div>${fmtViews(e.views) ? `<span class="ep-vw"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>${esc(fmtViews(e.views))}</span>` : ""}</a>`).join("");
+  const tiles = eps.map(e => chRow(`#/watch/${enc(slug)}/${enc(e.episode)}`, `Episode ${e.episode}`, fmtDate(e.date) || "", !e.streams.length, s.poster ? img(s.poster) : "")).join("");
   view.innerHTML = `
-  <div class="dt" style="--cover:url('${esc(bg)}')">
-    <div class="dt-hero">
-      <button type="button" class="dt-ic" onclick="history.length > 1 ? history.back() : (location.hash = '#/')" aria-label="Kembali">${ic("arrow-l")}</button>
-      <button type="button" class="dt-ic ${isFav(slug) ? "fav-on" : ""}" data-fav="${esc(slug)}" aria-label="Favorit">${favIcon(slug)}</button>
-    </div>
-    <div class="dt-head">
-      <div class="dt-poster">${posterImg(s)}</div>
-      <div class="dt-id">
-        <h1>${esc(s.title)}</h1>
-        ${s.rating ? `<div class="dt-rate">${ic("star")}${esc(s.rating)}</div>` : ""}
-        <div class="dt-facts">${facts}</div>
-      </div>
-    </div>
-    ${start ? `<a class="btn lg dt-play" href="#/watch/${enc(slug)}/${enc(start)}">${ic("play")}${last ? "Lanjut episode " + esc(start) : "Tonton sekarang"}</a>` : '<p class="dt-none">Belum ada episode yang bisa ditonton.</p>'}
-    <div class="dt-tabs" role="tablist"><button type="button" class="on" data-t="eps">Episode <em>${eps.length}</em></button><button type="button" data-t="info">Ringkasan</button><button type="button" data-t="rel">Sequel <em id="dtRelN"></em></button></div>
+  <div class="dt dt2" style="--cover:url('${esc(bg)}')">
+    ${dtTop()}
+    ${dtHead({ title: s.title, poster: posterImg(s), rating: s.rating, type: s.type, status: s.status, syn: s.synopsis })}
+    <div class="dt-act">${start ? `<a class="btn lg dt-play" href="#/watch/${enc(slug)}/${enc(start)}">${ic("play")}${last ? "Lanjut episode " + esc(start) : "Tonton sekarang"}</a>` : '<p class="dt-none">Belum ada episode yang bisa ditonton.</p>'}
+    <button type="button" class="dt-fav ${isFav(slug) ? "fav-on" : ""}" data-fav="${esc(slug)}" aria-label="Favorit">${favIcon(slug)}</button></div>
+    <div class="dt-tabs" role="tablist">${dtTab("eps", "play", "Episode", eps.length, true)}${dtTab("info", "list", "Ringkasan")}<button type="button" data-t="rel">${ic("replay")}<span>Sequel</span><em id="dtRelN"></em></button></div>
+    <h3 class="dt-h">${eps.length} episode</h3>
     <div class="dt-pane" id="dtEps"><div class="ep-list">${tiles}</div></div>
     <div class="dt-pane" id="dtRelPane" hidden><div id="dtRel"><div class="rel-none">Mencari sequel…</div></div></div>
     <div class="dt-pane" id="dtInfo" hidden>
@@ -642,11 +738,11 @@ function createPlayer(box, o) {
   box.innerHTML = `<div class="vp paused" tabindex="0">
     <video playsinline preload="metadata" disableremoteplayback></video>
     <div class="vp-tap"></div>
-    <div class="vp-spin" hidden></div>
+    <div class="vp-spin" hidden></div><div class="vp-2x" hidden>2x ▶▶</div>
     <div class="vp-flash l"><span></span></div><div class="vp-flash r"><span></span></div>
     <div class="vp-ui">
       <div class="vp-top"><span class="vp-title">${esc(o.title)}</span></div>
-      <button type="button" class="vp-big" data-a="play" aria-label="Putar">${ic("play")}</button>
+      <button type="button" class="vp-big" data-a="play" aria-label="Putar">${ic("play")}</button>${o.hasPrev ? `<button type="button" class="vc prev" data-a="prev" aria-label="Episode sebelumnya">⏮</button>` : ""}<button type="button" class="vc back" data-a="b10" aria-label="Mundur 10 detik">${ic("back10")}</button><button type="button" class="vc fwd" data-a="f10" aria-label="Maju 10 detik">${ic("fwd10")}</button>
       <div class="vp-bot">
         <div class="vp-seek" role="slider" aria-label="Posisi video"><i class="buf"></i><i class="fill"></i><i class="knob"></i><b class="tip">0:00</b></div>
         <div class="vp-row">
@@ -657,7 +753,7 @@ function createPlayer(box, o) {
           <div class="vol"><button type="button" class="vb" data-a="mute" aria-label="Bisukan">${ic("vol")}</button><input class="vr" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volume"></div>
           <span class="vp-time"><b>0:00</b><u>/</u><span>0:00</span></span>
           <span class="grow"></span>
-          <button type="button" class="vb q" data-a="set" aria-label="Pengaturan kualitas dan kecepatan">${ic("tune")}<span class="ql">Auto</span></button>
+          <button type="button" class="vb q" data-a="set" aria-label="Pengaturan kualitas dan kecepatan">${ic("tune")}<span class="ql">Auto</span></button><button type="button" class="vb spd" data-a="spd" aria-label="Kecepatan">1x</button>
           <button type="button" class="vb" data-a="pip" aria-label="Picture in picture" hidden>${ic("pip")}</button>
           <button type="button" class="vb" data-a="fs" aria-label="Layar penuh">${ic("fs")}</button>
         </div>
@@ -817,7 +913,8 @@ function createPlayer(box, o) {
     e.stopPropagation();
     ({
       play: togglePlay, b10: () => seekBy(-10), f10: () => seekBy(10),
-      next: () => o.goNext?.(), mute: toggleMute,
+      next: () => o.goNext?.(), prev: () => o.goPrev?.(), mute: toggleMute,
+      spd: () => { menuOpen = true; panel = "speed"; renderMenu(); menu.hidden = false; showUI(); },
       set: () => (menuOpen ? closeMenu() : openMenu()),
       pip: togglePip, fs: toggleFs,
       replay: () => { v.currentTime = 0; v.play().catch(() => {}); },
@@ -825,7 +922,21 @@ function createPlayer(box, o) {
       embed: () => o.onEmbed(idx)
     }[b.dataset.a])?.();
   });
+  // tahan video = 2x, lepas = kembali ke kecepatan semula
+  let holdT, holdRate = 0, hx = 0, hy = 0;
+  const badge = $(".vp-2x", vp);
+  const endHold = () => { clearTimeout(holdT); if (!holdRate) return false; v.playbackRate = holdRate; holdRate = 0; badge.hidden = true; return true; };
+  tap.addEventListener("pointerdown", e => {
+    if (e.button > 0 || menuOpen) return;
+    hx = e.clientX; hy = e.clientY; clearTimeout(holdT);
+    holdT = setTimeout(() => { if (v.paused) return; clearTimeout(tapT); holdRate = v.playbackRate; v.playbackRate = 2; badge.hidden = false; vp.classList.add("idle"); }, 400);
+  });
+  tap.addEventListener("pointermove", e => { if (!holdRate && Math.hypot(e.clientX - hx, e.clientY - hy) > 12) clearTimeout(holdT); });
+  tap.addEventListener("pointercancel", endHold);
+  tap.addEventListener("pointerleave", endHold);
+  tap.addEventListener("contextmenu", e => e.preventDefault());
   tap.addEventListener("pointerup", e => {
+    if (endHold()) { lastTap = 0; return; }
     if (e.button > 0) return;
     if (menuOpen) { closeMenu(); return; }
     const r = tap.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, now = Date.now();
@@ -886,7 +997,7 @@ function createPlayer(box, o) {
     setUI(bufEl, Math.min(100, end / d * 100));
   });
   v.addEventListener("volumechange", setVolUI);
-  v.addEventListener("ratechange", () => { if (menuOpen) renderMenu(); });
+  v.addEventListener("ratechange", () => { $(".spd", vp).textContent = v.playbackRate + "x"; if (menuOpen) renderMenu(); });
   v.addEventListener("ended", () => { endEl.hidden = false; vp.classList.remove("idle"); savePos(); });
   document.addEventListener("fullscreenchange", onFs);
   document.addEventListener("webkitfullscreenchange", onFs);
@@ -1097,31 +1208,28 @@ async function watch(slug, epKey) {
     const data = { title: `${s.title} Episode ${ep.episode}`, url: location.href };
     try { if (navigator.share) await navigator.share(data); else { await navigator.clipboard.writeText(data.url); toast("Tautan disalin"); } } catch {}
   };
-  view.innerHTML = `<div class="wrap page watch wv" style="--cover:url('${esc(img(cover))}')">
-    <div class="watch-top"><a class="icon-btn" href="#/anime/${enc(slug)}" aria-label="Kembali ke detail">${ic("arrow-l")}</a><a class="icon-btn" href="#/" aria-label="Ke beranda">${ic("home")}</a>
-      <div><h1>${esc(s.title)}</h1></div><span style="margin-left:auto">${favRound(slug)}</span></div>
+  view.innerHTML = `<div class="wrap page watch wbk">
+    <a class="wb-back" href="#/anime/${enc(slug)}" aria-label="Kembali">${ic("arrow-l")}</a>
     <div class="player" id="player"></div>
-    <div class="wv-info"><div class="wv-ep"><small>${esc(s.title)}</small><h2>Episode ${esc(ep.episode)}</h2>${ep.title && ep.title !== ep.episode ? `<p>${esc(ep.title)}</p>` : fmtDate(ep.date) ? `<p>${esc(fmtDate(ep.date))}</p>` : ""}</div>
-      <div class="wv-ct"><b>${idx + 1}</b><span>/ ${eps.length}</span></div></div>
-    <div class="wv-bar">
-      <button type="button" class="wv-chip" id="wvQ"><i id="wvQb">Auto</i><span>Ganti</span></button>
-      ${ep.streams.length > 1 ? `<button type="button" class="wv-chip" id="wvS"><i id="wvSb">S1</i><span>Ganti Server</span></button>` : ""}
-      <a class="wv-chip ic-only ${prev ? "" : "dis"}" ${prev ? `href="${href(prev)}"` : ""} aria-label="Episode sebelumnya">${ic("chev-l")}</a>
-      <a class="wv-chip ic-only ${next ? "pri" : "dis"}" ${next ? `href="${href(next)}"` : ""} aria-label="Episode berikutnya">${ic("chev-r")}</a>
+    <div class="wb-head"><a href="#/anime/${enc(slug)}"><img src="${esc(img(s.poster || cover))}" alt=""></a><div><h1>${esc(s.title)}</h1><small>Episode ${esc(ep.episode)}${fmtDate(ep.date) ? " · " + esc(fmtDate(ep.date)) : ""}</small></div></div>
+    <h2>Episode List</h2>
+    <div class="wb-row" id="wvStrip">${eps.map(e => `<a class="wb-ep ${e.episode === ep.episode ? "on" : e.streams.length ? "" : "off"}" href="${href(e)}">${esc(e.episode)}</a>`).join("")}</div>
+    <div class="wb-row wb-act">
+      ${favRound(slug)}
+      ${ep.streams.length > 1 ? `<button type="button" class="wb-btn" id="wvS">${ic("server")}Server <i id="wvSb">S1</i></button>` : ""}
+      <button type="button" class="wb-btn" id="wvShare">${ic("share")}Bagikan</button>
+      <a class="wb-btn" href="#/anime/${enc(slug)}">${ic("info")}Detail</a>
     </div>
-    <div class="wv-bar" id="wvStrip">
-      <a class="wv-chip" href="#/anime/${enc(slug)}">${ic("tune")}Detail</a>
-      <button type="button" class="wv-chip" id="wvShare">${ic("fwd10")}Bagikan</button>
-      ${eps.map(e => `<a class="wv-ep-chip ${e.episode === ep.episode ? "on" : e.streams.length ? "" : "off"}" href="${href(e)}">${esc(e.episode)}</a>`).join("")}
-    </div>
-    ${next ? `<a class="wv-next" href="${href(next)}"><div class="wv-nth">${nth ? `<img loading="lazy" src="${esc(img(nth))}" alt="" onerror="this.remove()">` : ""}<span>${ic("play")}</span></div><div><small>SELANJUTNYA</small><strong>Episode ${esc(next.episode)}</strong>${fmtDate(next.date) ? `<em>${esc(fmtDate(next.date))}</em>` : ""}</div></a>` : ""}
+    ${s.synopsis ? `<p class="wb-syn">${esc(s.synopsis)}</p>` : ""}
+    <p class="wb-note">Jangan lupa untuk membuat komentar yang sopan dan santun.</p>
     <section class="cm" id="cm"></section>
   </div>`;
+  // back: stream > detail > beranda, ganti episode tidak menumpuk riwayat
+  $(".wb-back").onclick = e => { e.preventDefault(); if (fromDetail) history.back(); else location.replace(`#/anime/${enc(slug)}`); };
+  $("#wvStrip").onclick = e => { const a = e.target.closest("a"); if (a) { e.preventDefault(); location.replace(a.getAttribute("href")); } };
   mountComments($("#cm"), `${slug}|${ep.episode}`);
   $("#wvShare").onclick = shareIt;
-  $("#wvQ").onclick = () => { if (curPlayer?.openQuality) curPlayer.openQuality(); else toast("Kualitas diatur dari pemutar bawaan"); };
-  { const t = setInterval(() => { const q = $("#wvQb"); if (!q || !document.body.contains(q)) return clearInterval(t); const l = $(".ql", $("#player")); if (l && l.textContent) q.textContent = l.textContent; }, 700); }
-  { const st = $("#wvStrip"), on = st && st.querySelector(".wv-ep-chip.on"); if (on) st.scrollLeft = on.offsetLeft - st.clientWidth / 2 + on.clientWidth / 2; }
+  { const st = $("#wvStrip"), on = $(".wb-ep.on", st); if (on) st.scrollLeft = on.offsetLeft - st.clientWidth / 2 + on.clientWidth / 2; }
   const box = $("#player");
   if (!ep.streams.length) box.innerHTML = '<div class="state">Episode ini belum punya tautan streaming.</div>';
   else {
@@ -1131,8 +1239,8 @@ async function watch(slug, epKey) {
     const ctx = {
       title: `${s.title} · Eps ${ep.episode}`, poster: s.poster, key,
       hasPrev: !!prev, hasNext: !!next,
-      goPrev: () => { if (prev) location.hash = href(prev); },
-      goNext: () => { if (next) location.hash = href(next); },
+      goPrev: () => { if (prev) location.replace(href(prev)); },
+      goNext: () => { if (next) location.replace(href(next)); },
       onIndex: setActive
     };
     const start = pickStart(ep.streams);
@@ -1178,6 +1286,60 @@ function favView() {
           `<button type="button" class="rm fav-on" data-fav="${esc(x.slug)}" aria-label="Hapus dari favorit">${ic("heart-fill")}</button>`)).join("")}</div>`
       : `<div class="empty">${ic("heart")}<p>Belum ada favorit. Tekan ikon hati di halaman judul untuk menyimpannya.</p><a class="btn" href="#/">Cari anime</a></div>`));
 }
+// ---------- Library & koleksi lintas format ----------
+const COL_KEY = "rena_collections_v1";
+const readCollections = () => store.get(COL_KEY, []);
+const saveCollections = v => store.set(COL_KEY, v);
+const mediaRecord = (s, kind = "") => ({ slug: String(s.slug || s.id || s.title), id: s.id || s.slug, title: s.title || s.name || "Tanpa judul", poster: s.poster || s.image || "", type: s.type || s.kind || (kind === "drakor" ? "Drama Korea" : kind === "komik" ? "Komik" : kind === "movie" || kind === "animemovie" ? "Movie" : kind === "donghua" ? "Donghua" : "Anime"), mediaType: s.mediaType || (kind === "komik" ? "komik" : kind === "drakor" ? "drama" : kind === "movie" || kind === "animemovie" ? "movie" : "anime"), label: s.label || s.type || "", rating: s.rating || "" });
+function libraryView(tab = "all") {
+  const favs = readFav(), hist = readHist(), cols = readCollections();
+  const tabs = [["all","Semua"],["history","Riwayat"],["fav","Favorit"],["collections","Koleksi"]];
+  const content = tab === "history" ? `<div class="lib-history-head">${hist.length ? `<span>${hist.length} aktivitas tersimpan</span><button type="button" class="btn ghost" data-clear="1">${ic("trash")} Hapus semua</button>` : `<span>Belum ada aktivitas</span>`}</div>` + (hist.length ? `<div class="grid">${hist.map(x => item(card(x, histHref(x), `<small>${esc(histSub(x))} · ${ago(x.at || Date.now())}</small>`, progOf(x)), `<button class="rm" data-rmh="${esc(x.slug)}">${ic("close")}</button>`)).join("")}</div>` : `<div class="empty">${ic("history")}<p>Belum ada riwayat tontonan atau bacaan.</p></div>`) :
+    tab === "fav" ? (favs.length ? `<div class="grid">${favs.map(x => item(card(x), `<button class="rm fav-on" data-fav="${esc(x.slug)}">${ic("heart-fill")}</button>`)).join("")}</div>` : `<div class="empty">${ic("heart")}<p>Belum ada favorit.</p></div>`) :
+    tab === "collections" ? `<div class="col-actions"><button class="btn" id="colCreate">＋ Buat koleksi</button></div>${cols.length ? `<div class="collection-grid">${cols.map(c => `<a class="collection-card" href="#/koleksi/${enc(c.id)}"><span class="collection-icon">▤</span><b>${esc(c.name)}</b><small>${c.items.length} judul</small></a>`).join("")}</div>` : `<div class="empty"><p>Buat koleksi untuk mengelompokkan anime, film, drakor, donghua, atau komik.</p></div>`}` : `<div class="library-overview"><button class="library-tile" data-libtab="history"><span>${ic("history")}</span><b>Riwayat</b><small>${hist.length} judul</small></button><button class="library-tile" data-libtab="fav"><span>${ic("heart")}</span><b>Favorit</b><small>${favs.length} judul</small></button><button class="library-tile" data-libtab="collections"><span>▤</span><b>Koleksi</b><small>${cols.length} playlist</small></button></div><h3 class="lib-section-title">Terakhir ditonton</h3>${hist.length ? `<div class="grid">${hist.slice(0,6).map(x => card(x, histHref(x), `<small>${esc(histSub(x))}</small>`, progOf(x))).join("")}</div>` : `<div class="empty"><p>Riwayat tontonan dan bacaan akan muncul di sini.</p></div>`}`;
+  view.innerHTML = page(`<div class="library-head"><span class="eyebrow">YOUR SPACE</span><h1>Library</h1><p>Semua tontonan, bacaan, dan koleksi tersimpan di satu tempat.</p></div><div class="library-tabs">${tabs.map(([k,l]) => `<button data-libtab="${k}" class="${tab===k?'on':''}">${l}</button>`).join("")}</div>${content}`);
+  $$("[data-libtab]").forEach(b => b.addEventListener("click", () => libraryView(b.dataset.libtab)));
+  const create = $("#colCreate"); if (create) create.onclick = () => collectionNameDialog();
+}
+function collectionView(id) {
+  const all = readCollections(), c = all.find(x => x.id === id);
+  if (!c) { libraryView("collections"); return; }
+  view.innerHTML = page(`<div class="page-head"><div><span class="eyebrow">YOUR COLLECTION</span><h1 class="t">${esc(c.name)}</h1><p class="sub">${c.items.length} judul · Semua format</p></div><button class="btn ghost" id="colRename">Ubah nama</button></div><div class="collection-tools"><button class="btn" id="colAddSearch">＋ Cari &amp; tambah judul</button><button class="btn ghost" id="colDelete">Hapus koleksi</button></div>${c.items.length ? `<div class="grid">${c.items.map(x => item(card(x), `<button class="rm" data-colrm="${esc(x.slug)}">${ic("close")}</button>`)).join("")}</div>` : `<div class="empty"><p>Koleksi ini masih kosong. Tambahkan anime, film, drakor, donghua, atau komik dari halaman katalog.</p></div>`}`);
+  $("#colAddSearch").onclick = () => collectionSearchDialog(id);
+  $("#colRename").onclick = () => collectionNameDialog(c.name, name => { c.name=name; saveCollections(all); collectionView(id); });
+  $("#colDelete").onclick = async () => { if (await askConfirm({ title: "Hapus koleksi?", text: `“${c.name}” akan dihapus.`, ok: "Hapus" })) { saveCollections(all.filter(x=>x.id!==id)); location.hash="#/library"; } };
+  $$('[data-colrm]').forEach(b => b.onclick = () => { c.items=c.items.filter(x=>x.slug!==b.dataset.colrm); saveCollections(all); collectionView(id); });
+}
+function collectionNameDialog(initial = "", onSave) {
+  const el = document.createElement("div"); el.className = "dlg col-dlg";
+  el.innerHTML = `<div class="dlg-box" role="dialog" aria-modal="true"><div class="col-dlg-head"><span class="eyebrow">RENANIME LIBRARY</span><button type="button" class="col-close" data-close>×</button></div><h3>${initial ? "Ubah nama koleksi" : "Buat koleksi baru"}</h3><p>Kelompokkan anime, film, drakor, donghua, dan bacaan dalam satu tempat.</p><input class="col-input" maxlength="40" placeholder="Contoh: Watchlist akhir tahun" value="${esc(initial)}"><div class="dlg-act"><button class="btn ghost" data-close>Batal</button><button class="btn" data-save>Simpan</button></div></div>`;
+  document.body.appendChild(el); requestAnimationFrame(() => el.classList.add("show"));
+  const input = $(".col-input", el); input.focus();
+  const close = () => { el.classList.remove("show"); setTimeout(() => el.remove(),180); };
+  el.addEventListener("click", e => { if (e.target === el || e.target.closest("[data-close]")) return close(); if (e.target.closest("[data-save]")) { const name=input.value.trim(); if(!name) return input.focus(); if(onSave) onSave(name); else { const all=readCollections(); all.unshift({id:"c"+Date.now().toString(36),name:name.slice(0,40),items:[]}); saveCollections(all); libraryView("collections"); toast("Koleksi dibuat"); } close(); } });
+  input.addEventListener("keydown", e => { if(e.key === "Enter") $("[data-save]",el).click(); if(e.key === "Escape") close(); });
+}
+function collectionSearchDialog(collectionId) {
+  const el=document.createElement("div"); el.className="dlg col-dlg col-search-dlg";
+  el.innerHTML=`<div class="dlg-box" role="dialog" aria-modal="true"><div class="col-dlg-head"><span class="eyebrow">ADD TO COLLECTION</span><button type="button" class="col-close" data-close>×</button></div><h3>Cari judul</h3><p>Cari anime, film, drakor, donghua, tokusatsu, manga, manhwa, atau manhua.</p><div class="col-searchbar"><span>${ic("search2")}</span><input id="colSearchInput" type="search" placeholder="Ketik judul yang ingin ditambahkan…" autocomplete="off"></div><div class="col-search-results" id="colSearchResults"><div class="col-search-empty">Mulai ketik judul untuk mencari.</div></div></div>`;
+  document.body.appendChild(el); requestAnimationFrame(()=>el.classList.add("show"));
+  const input=$("#colSearchInput",el), results=$("#colSearchResults",el); let timer, token=0, found=[];
+  const close=()=>{el.classList.remove("show");setTimeout(()=>el.remove(),180);};
+  el.addEventListener("click",async e=>{
+    if(e.target===el||e.target.closest("[data-close]")) return close();
+    const add=e.target.closest("[data-add-col]"); if(add){ const raw=found[Number(add.dataset.addCol)]; if(!raw)return; addOne(raw); add.textContent="Ditambahkan"; add.disabled=true; return; }
+    if(e.target.closest("[data-add-all-col]")){ found.forEach(addOne); collectionView(collectionId); close(); toast(`${found.length} judul ditambahkan`); }
+  });
+  function addOne(raw){ const cols=readCollections(), c=cols.find(x=>x.id===collectionId); if(!c)return; const item=mediaRecord(raw); if(!c.items.some(x=>x.slug===item.slug)) c.items.push(item); saveCollections(cols); }
+  input.addEventListener("input",()=>{clearTimeout(timer); const q=input.value.trim(); const t=++token; if(q.length<2){results.innerHTML='<div class="col-search-empty">Ketik minimal 2 karakter untuk mencari.</div>';found=[];return;} results.innerHTML='<div class="col-search-empty">Mencari judul…</div>'; timer=setTimeout(async()=>{try{const rows=await api(`/api/list?kind=search&value=${enc(q)}&page=1&komik=1`);if(t!==token)return;found=(rows||[]).filter(x=>x.poster).slice(0,30); results.innerHTML=found.length?`<div class="col-search-count">${found.length} hasil ditemukan</div>${found.map((x,i)=>`<div class="col-search-item"><img src="${esc(img(x.poster))}" alt="" loading="lazy"><span><b>${esc(x.title)}</b><small>${esc(x.type||x.mediaType||"Media")}${x.year?` · ${esc(x.year)}`:""}</small></span><button type="button" data-add-col="${i}">＋</button></div>`).join("")}<button type="button" class="btn col-add-all" data-add-all-col>Tambahkan semua hasil</button>`:'<div class="col-search-empty">Tidak ada hasil. Coba kata kunci lain.</div>'; }catch(err){results.innerHTML=`<div class="col-search-empty">Pencarian gagal: ${esc(err.message)}</div>`;}},350); });
+  input.focus();
+}
+function addItemsToCollection(items, kind = "") {
+  const all=readCollections(); if(!all.length){ collectionNameDialog("", name=>{const cols=readCollections();const c={id:"c"+Date.now().toString(36),name,items:[]};cols.unshift(c);for(const raw of items)c.items.push(mediaRecord(raw,kind));saveCollections(cols);libraryView("collections");toast(`${items.length} judul ditambahkan`);});return; }
+  const el=document.createElement("div");el.className="dlg col-dlg";el.innerHTML=`<div class="dlg-box"><div class="col-dlg-head"><span class="eyebrow">ADD TO COLLECTION</span><button class="col-close" data-close>×</button></div><h3>Pilih koleksi</h3><p>${items.length} judul siap ditambahkan.</p><div class="col-pick-list">${all.map(c=>`<button type="button" data-colpick="${esc(c.id)}"><span>▤</span><b>${esc(c.name)}</b><small>${c.items.length} judul</small></button>`).join("")}</div><button class="btn ghost" data-newcol>＋ Buat koleksi baru</button></div>`;document.body.appendChild(el);requestAnimationFrame(()=>el.classList.add("show"));
+  const close=()=>{el.classList.remove("show");setTimeout(()=>el.remove(),180);};el.addEventListener("click",e=>{if(e.target===el||e.target.closest("[data-close]"))return close();if(e.target.closest("[data-newcol]")){close();collectionNameDialog("",name=>{const cols=readCollections(),c={id:"c"+Date.now().toString(36),name,items:[]};cols.unshift(c);for(const raw of items)c.items.push(mediaRecord(raw,kind));saveCollections(cols);toast(`${items.length} judul ditambahkan`);});}const b=e.target.closest("[data-colpick]");if(b){const cols=readCollections(),c=cols.find(x=>x.id===b.dataset.colpick),seen=new Set(c.items.map(x=>x.slug));let n=0;for(const raw of items){const x=mediaRecord(raw,kind);if(!seen.has(x.slug)){c.items.push(x);seen.add(x.slug);n++;}}saveCollections(cols);close();toast(`${n} judul ditambahkan ke ${c.name}`);}});
+}
+
 document.addEventListener("click", e => {
   const f = e.target.closest("[data-fav]");
   if (f) {
@@ -1185,7 +1347,7 @@ document.addEventListener("click", e => {
     const slug = f.dataset.fav, r = toggleFav(slug);
     if (r === null) return toast("Gagal menyimpan favorit");
     syncFav(slug); toast(r ? "Ditambahkan ke favorit" : "Dihapus dari favorit");
-    if (location.hash.startsWith("#/favorit")) favView();
+    if (location.hash.startsWith("#/favorit") || location.hash.startsWith("#/library")) libraryView("fav");
     return;
   }
   const day = e.target.closest("[data-schedule-day]");
@@ -1194,7 +1356,7 @@ document.addEventListener("click", e => {
   if (r) { e.preventDefault(); store.set(HIST, readHist().filter(x => x.slug !== r.dataset.rmh)); pushLists(true); route(); return; }
   if (e.target.closest("[data-clear]")) {
     askConfirm({ title: "Hapus semua riwayat?", text: "Semua anime yang pernah kamu tonton akan dihapus dari riwayat. Tindakan ini tidak bisa dibatalkan.", ok: "Hapus semua", cancel: "Batal" })
-      .then(yes => { if (yes) { store.set(HIST, []); pushLists(true); route(); toast("Riwayat dihapus"); } });
+      .then(yes => { if (yes) { store.set(HIST, []); pushLists(true); if (location.hash.startsWith("#/library")) libraryView("history"); else route(); toast("Riwayat dihapus"); } });
   }
 });
 
@@ -1209,7 +1371,8 @@ function readProf() {
   if (!p.key) { p = { ...p, key: newId() + newId() }; store.set(PROF, p); }
   return p;
 }
-const hueOf = s => { let h = 0; for (const c of String(s || "?")) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
+const rawHue = s => { let h = 0; for (const c of String(s || "?")) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
+const hueOf = x => { const h = rawHue(x) % 360; return h >= 225 && h <= 310 ? (h + 110) % 360 : h; };
 const avatarRaw = (u, cls) => u?.avatar && String(u.avatar).startsWith("data:image/")
   ? `<span class="av ${cls}"><img src="${esc(u.avatar)}" alt=""></span>`
   : `<span class="av ${cls}" style="--h:${hueOf(u?.name)}">${esc(String(u?.name || "?").trim().charAt(0).toUpperCase())}</span>`;
@@ -1285,6 +1448,16 @@ function openSheet(inner, cls = "") {
   return { el, close };
 }
 
+const bnrHtml = src => src ? `<div class="bnr" style="background-image:url('${esc(src)}')"></div>` : "";
+// potong tengah jadi 3:1 lalu kompres sampai muat
+async function resizeBanner(file) {
+  const bm = await createImageBitmap(file), c = document.createElement("canvas");
+  c.width = 900; c.height = 300;
+  const k = Math.max(900 / bm.width, 300 / bm.height), w = bm.width * k, h = bm.height * k;
+  c.getContext("2d").drawImage(bm, (900 - w) / 2, (300 - h) / 2, w, h);
+  for (let q = .85; q > .2; q -= .1) { const d = c.toDataURL("image/jpeg", q); if (d.length <= 60000) return d; }
+  throw new Error("Gambar terlalu rumit, pilih yang lain");
+}
 function editProfile() {
   const p = { ...readProf() };
   let av = p.avatar;
@@ -1292,6 +1465,7 @@ function editProfile() {
     <div class="ep-av"><button type="button" class="ep-pick" id="epPick" aria-label="Ganti foto">${avatarHtml({ ...p, avatar: av }, "xl nob")}<span class="ep-cam">${ic("camera")}</span></button>
       <div><button type="button" class="btn ghost" id="epChange">${T("e.change")}</button><button type="button" class="dt-link" id="epDel">${T("e.del")}</button></div>
       <input type="file" id="epFile" accept="image/*" hidden></div>
+    <div class="bnr-edit"><button type="button" class="btn ghost" id="bnPick">Pasang banner</button><button type="button" class="dt-link" id="bnDel">Hapus banner</button><input type="file" id="bnFile" accept="image/*" hidden></div>
     <label class="fld"><span>${T("e.name")}</span><input id="epName" maxlength="24" value="${esc(p.name)}" autocomplete="off"></label>
     <label class="fld"><span>${T("e.user")} <em id="epUCnt"></em></span><div class="ep-user"><i>@</i><input id="epUser" maxlength="20" value="${esc(p.handle || "")}" placeholder="username" autocomplete="off" autocapitalize="none" spellcheck="false"></div><small class="ep-hint">${T("e.userHint")}</small></label>
     <label class="fld"><span>${T("e.bio")} <em id="epCnt">${p.bio.length}/160</em></span><textarea id="epBio" rows="3" maxlength="160" placeholder="${T("e.bioPh")}">${esc(p.bio)}</textarea></label>
@@ -1308,6 +1482,12 @@ function editProfile() {
     e.target.value = "";
   };
   $("#epCancel", el).onclick = close;
+  const saveBnr = async banner => {
+    try { await apiPost("/api/profile/banner", { id: p.id, banner }); toast(banner ? "Banner terpasang" : "Banner dihapus"); close(); route(); } catch (er) { toast(er.message); }
+  };
+  $("#bnPick", el).onclick = () => $("#bnFile", el).click();
+  $("#bnDel", el).onclick = () => saveBnr("");
+  $("#bnFile", el).onchange = async e => { try { await saveBnr(await resizeBanner(e.target.files[0])); } catch (er) { toast(er.message); } e.target.value = ""; };
   $("#epSave", el).onclick = async () => {
     const name = $("#epName", el).value.replace(/\s+/g, " ").trim(), bio = $("#epBio", el).value.trim();
     if (name.length < 2) return toast("Nama minimal 2 karakter");
@@ -1325,23 +1505,90 @@ function editProfile() {
   };
 }
 
+// ---------- efek kartu nama ----------
+const CARD_FX = { // warna topeng, corak, asap, partikel
+  101: ["#f6f1f4", "#a3243f", "#f3e9f0", "#ffc4da", "Topeng putih, asap, dan sakura"],
+  102: ["#171a2e", "#52d6ff", "#6fb8ff", "#8ff0ff", "Api rubah biru yang menyala"],
+  103: ["#f4d47a", "#7a1f16", "#ffe09a", "#fff0b8", "Rubah emas dengan kilau dewa"],
+  104: ["#2a0f16", "#ff4668", "#bdbbbf", "#ff6f91", "Rubah malam dan bulan sabit"],
+  105: ["#ffd9e6", "#d9467a", "#ffb7d0", "#ffc4da", "Bingkai merah muda dan kelopak sakura berguguran"]
+};
+// kartu tema: [warna1, warna2, partikel, gerak, ornamen, deskripsi] — ornamen di kanvas 100x100, a = warna1, b = warna2
+const NC = {
+  106: ["#e8333a", "#fff", "snow", "fall", '<path class="a" d="M14 66Q30 8 80 30L68 40L84 70Z"/><rect class="b" x="8" y="64" width="84" height="16" rx="8"/><circle class="b" cx="82" cy="30" r="10"/>', "Topi Santa dan salju turun"],
+  107: ["#1f9d55", "#ffd45e", "dot", "twinkle", '<path class="a" d="M50 6L74 38H62L84 66H66L90 90H10L34 66H16L38 38H26Z"/><path class="b" d="M50 0l4 10 10 1-8 6 3 10-9-6-9 6 3-10-8-6 10-1ZM34 55a5 5 0 1 0 1 0M64 72a5 5 0 1 0 1 0M46 80a4 4 0 1 0 1 0"/>', "Pohon natal dengan lampu berkelip"],
+  108: ["#7fd4ff", "#fff", "star", "fall", '<g class="s">' + [0, 60, 120].map(r => `<path transform="rotate(${r} 50 50)" d="M50 8V92M38 16L50 28L62 16M38 84L50 72L62 84"/>`).join("") + '</g>', "Kristal salju biru es"],
+  109: ["#d9a441", "#e8333a", "snow", "fall", '<path class="a" d="M50 14C24 16 28 56 14 72H86C72 56 76 16 50 14Z"/><circle class="a" cx="50" cy="82" r="8"/><path class="b" d="M50 16L26 2V28ZM50 16L74 2V28Z"/>', "Lonceng emas berpita merah"],
+  110: ["#ff8fba", "#ffe3ee", "petal", "fall", '<path class="s" d="M4 8Q50 20 96 92M42 30Q70 20 84 32"/>' + [[28, 18], [62, 50], [84, 30], [86, 80]].map(([x, y]) => `<g transform="translate(${x} ${y})">${[0, 72, 144, 216, 288].map(r => `<ellipse class="a" cy="-8" rx="5" ry="8" transform="rotate(${r})"/>`).join("")}<circle class="b" r="3"/></g>`).join(""), "Ranting sakura mekar"],
+  111: ["#b48cff", "#ffd1ec", "petal", "rise", '<path class="b" d="M62 8A40 40 0 1 0 94 62A32 32 0 0 1 62 8Z"/><path class="a" d="M22 66q8-18 16 0q18 2 4 14q4 18-12 8q-16 10-12-8q-14-12 4-14Z"/>', "Bulan malam dan kelopak ungu"],
+  112: ["#e23d3d", "#ffb7d0", "petal", "fall", '<path class="a" d="M2 18Q50 30 98 18L94 34Q50 44 6 34ZM14 46H86V55H14ZM22 34H33V94H22ZM67 34H78V94H67Z"/><circle class="b" cx="50" cy="70" r="9"/>', "Gerbang torii dan hujan kelopak"],
+  113: ["#ff6fa5", "#fff", "petal", "rise", '<path class="a" d="M50 90L6 40Q50-2 94 40Z"/><path class="s" d="M50 90L20 30M50 90L38 20M50 90L62 20M50 90L80 30"/>', "Kipas sakura dan kelopak naik"],
+  114: ["#e62e2e", "#ffcf4a", "dot", "rise", '<path class="s" d="M50 0V16"/><ellipse class="a" cx="50" cy="46" rx="36" ry="28"/><path class="b" d="M32 14H68V22H32ZM32 70H68V78H32ZM46 78H54V98H46Z"/>', "Lampion merah dan cahaya emas"],
+  115: ["#19b889", "#ffd45e", "star", "twinkle", '<path class="s" style="stroke-width:11" d="M8 88C70 100 6 46 50 46S96 40 70 16"/><path class="b" d="M70 16L58 2L74 8L80 0L82 10L96 16L82 28Z"/><circle class="b" cx="24" cy="22" r="10"/>', "Naga giok mengejar mutiara"],
+  116: ["#ffc93c", "#b3261e", "coin", "fall", '<circle class="a" cx="50" cy="50" r="42"/><circle class="s" cx="50" cy="50" r="33"/><rect class="b" x="38" y="38" width="24" height="24"/>', "Hujan koin keberuntungan"],
+  117: ["#ff4b33", "#ffd45e", "confetti", "fall", '<path class="s" d="M50 0V92"/>' + [14, 34, 54, 74].map((y, i) => `<rect class="a" x="${i % 2 ? 52 : 22}" y="${y}" width="26" height="14" rx="3" transform="rotate(${i % 2 ? 24 : -24} 50 ${y})"/>`).join("") + '<path class="b" d="M50 82l5 9 11 1-9 6 4 2-11-5-11 5 5-9-8-5 10-1Z"/>', "Petasan merah dan serpihan"],
+  118: ["#ffd45e", "#ff5d8f", "star", "twinkle", '<g class="s">' + Array.from({ length: 12 }, (_, i) => `<path transform="rotate(${i * 30} 50 50)" d="M50 6V30"/>`).join("") + '</g><circle class="b" cx="50" cy="50" r="10"/>', "Kembang api emas"],
+  119: ["#52d6ff", "#c77dff", "confetti", "fall", '<path class="a" d="M10 92L36 34L68 66Z"/><path class="s" d="M46 32Q52 8 66 16T90 4M62 46Q80 30 96 40"/><circle class="b" cx="76" cy="62" r="7"/>', "Pesta konfeti warna-warni"],
+  120: ["#f4d47a", "#fff", "dot", "rise", '<text class="a" x="50" y="56" text-anchor="middle" font-size="38" font-weight="900">2027</text><path class="b" d="M20 70H80V76H20ZM74 4l4 12 12 4-12 4-4 12-4-12-12-4 12-4Z"/>', "Angka 2027 emas berkilau"],
+  121: ["#7c9cff", "#ffd45e", "star", "rise", '<circle class="s" cx="50" cy="50" r="40"/><path class="s" style="stroke-width:6" d="M50 50V22M50 50L34 36"/><circle class="b" cx="50" cy="50" r="6"/>', "Jam hitung mundur tengah malam"]
+};
+for (const [i, n] of Object.entries(NC)) CARD_FX[i] = [n[0], n[1], n[0], n[1], n[5]];
+const CARD_GROUPS = [["🎄 Natal", [106, 107, 108, 109]], ["🌸 Sakura", [110, 111, 112, 113]], ["🏮 China", [114, 115, 116, 117]], ["🎆 Tahun Baru 2027", [118, 119, 120, 121]], ["🦊 Kitsune & Klasik", [101, 102, 103, 104, 105]]];
+function themeFx(id) {
+  const [a, b, bit, move, art] = NC[id];
+  const bits = Array.from({ length: 12 }, (_, i) => `<i class="${bit}" style="left:${(i * 37 + 5) % 94}%;top:${(i * 53 + 7) % 90}%;animation-delay:-${(i * 0.73).toFixed(1)}s;animation-duration:${4 + i % 4}s"></i>`).join("");
+  return `<div class="kfx ncx" aria-hidden="true" style="--c:${a};--c2:${b};--glow:${a}"><div class="nc-bits nc-${move}">${bits}</div><svg class="nc-a" viewBox="0 0 100 100">${art}</svg><svg class="nc-z" viewBox="0 0 100 100">${art}</svg></div>`;
+}
+function cardFx(id) {
+  if (NC[id]) return themeFx(id);
+  const c = CARD_FX[id]; if (!c) return "";
+  if (id == 105) return `<div class="kfx skr-card" aria-hidden="true">${Array.from({ length: 12 }, (_, i) => `<i style="left:${(i * 37 + 4) % 96}%;width:${8 + i % 3 * 3}px;animation-duration:${4 + i % 4}s;animation-delay:-${(i * 0.7).toFixed(1)}s"></i>`).join("")}</div>`;
+  const [mask, mark, smoke, dot] = c;
+  const flame = (x, y, s) => `<path class="kf-tw" transform="translate(${x} ${y}) scale(${s})" fill="${dot}" d="M0-14C7-5 10 0 8 7C6 14-6 14-8 7C-10 0-2-3 0-14Z"/>`;
+  const petal = (x, y, s) => `<g class="kf-tw" transform="translate(${x} ${y}) scale(${s})" fill="${dot}">${[0, 72, 144, 216, 288].map(r => `<ellipse rx="4" ry="7" cy="-7" transform="rotate(${r})"/>`).join("")}<circle r="2" fill="${mark}"/></g>`;
+  const star = (x, y, s) => `<path class="kf-tw" transform="translate(${x} ${y}) scale(${s})" fill="#fff" d="M0-10L2-2L10 0L2 2L0 10L-2 2L-10 0L-2-2Z"/>`;
+  const bit = id == 102 ? flame : id == 103 ? star : petal;
+  const wisp = d => `<path d="${d}" fill="none" stroke="${smoke}" stroke-width="9" stroke-linecap="round" opacity=".28"/><path class="kf-flow" d="${d}" fill="none" stroke="${smoke}" stroke-width="2.5" stroke-linecap="round"/>`;
+  return `<div class="kfx" aria-hidden="true" style="--glow:${smoke}">
+    <svg class="kf-top" viewBox="0 0 130 210">${wisp("M4 40C30 14 48 50 78 34S112 30 112 62")}
+      <g class="kf-bob"><path fill="${mask}" d="M62 38L60 4L82 28Q92 26 100 28L120 8L118 46Q126 62 112 78L94 104Q88 110 82 104L62 76Q52 58 62 38Z"/>
+      <path fill="${mark}" d="M65 14L78 29L66 34ZM115 17L113 36L104 29ZM68 56Q80 56 87 68Q74 70 68 56ZM112 58Q101 57 95 69Q107 71 112 58ZM90 36L95 46L90 54L85 46Z"/>
+      <circle cx="88" cy="101" r="4" fill="#111"/><path d="M90 108q-8 22 6 36" fill="none" stroke="${mark}" stroke-width="3"/><path fill="${mark}" d="M91 144h11l7 44h-24Z"/></g>${star(30, 70, .7)}${bit(46, 22, .7)}</svg>
+    <svg class="kf-bot" viewBox="0 0 150 250">${wisp("M128 4C96 46 150 78 118 122S96 182 126 190S70 226 14 240")}${wisp("M134 90C108 120 146 160 96 214")}
+      ${bit(118, 70, 1.3)}${bit(104, 206, 1.7)}${bit(72, 224, 1.1)}${star(130, 34, .8)}${bit(138, 154, .7)}</svg>
+    <svg class="kf-left" viewBox="0 0 120 80">${wisp("M6 4C0 44 34 40 48 58S96 66 114 72")}${bit(20, 62, .7)}</svg>
+    ${id == 104 ? '<svg class="kf-moon" viewBox="0 0 40 40"><path fill="#ffe7a8" d="M26 3A18 18 0 1 0 37 29A15 15 0 0 1 26 3Z"/></svg>' : ""}
+  </div>`;
+}
+function wearCardFx(el, id) {
+  const box = $(".uc", el)?.parentElement;
+  if (!box || !CARD_FX[id]) return;
+  box.classList.add("kfx-on", "kfx-" + id);
+  box.insertAdjacentHTML("beforeend", cardFx(id));
+}
+
 async function showUserCard(uid) {
   const me = readProf();
   const { el, close } = openSheet(`<div class="uc"><div class="state">Memuat profil…</div></div>`);
   try {
     const u = uid === me.id ? { ...me, joined: me.created, level: me.lv } : await api(`/api/profile?id=${enc(uid)}`);
-    let n = "";
-    try { n = (await api(`/api/profile?id=${enc(uid)}`)).comments; } catch {}
-    $(".uc", el).innerHTML = `<div class="uc-head">${avatarHtml({ ...u, lv: u.level || u.lv }, "xl")}<div class="uc-identity"><h3>${nameHtml(u)}</h3>${u.handle ? `<small>@${esc(u.handle)}</small>` : ""}<div>${lvTag(u)}${uid === me.id ? ' <em class="you">Kamu</em>' : ""}</div></div></div>
+    let p = {};
+    try { p = await api(`/api/profile?id=${enc(uid)}`); } catch {}
+    const stat = (v, label) => v === undefined ? "" : `<div><b>${v}</b><span>${label}</span></div>`;
+    $(".uc", el).innerHTML = `<button type="button" class="uc-x" id="ucX" aria-label="Tutup">${ic("close")}</button>
+      ${bnrHtml(p.banner)}${avatarHtml({ ...u, lv: u.level || u.lv }, "xl")}<h3>${nameHtml(u)}</h3>${u.handle ? `<small class="uc-at">@${esc(u.handle)}</small>` : ""}
+      <div class="uc-tags">${lvTag(u)}${p.top ? `<span class="uc-top">${ic("trophy")}Top ${p.top}</span>` : ""}${uid === me.id ? '<em class="you">Kamu</em>' : ""}</div>
       <p class="uc-bio">${u.bio ? esc(u.bio) : '<span class="mute">Belum ada bio.</span>'}</p>
-      <div class="uc-stats">${n !== "" ? `<div><b>${n}</b><span>Komentar</span></div>` : ""}<div><b>${u.joined ? new Date(u.joined).toLocaleDateString("id-ID", { month: "short", year: "numeric" }) : "-"}</b><span>Bergabung</span></div></div>
-      <a class="btn" href="${uid === me.id ? "#/profil" : "#/user/" + enc(uid)}" id="ucGo">Lihat profil</a>
-      ${uid === me.id ? '<button type="button" class="btn ghost" id="ucEdit">Edit profil</button>' : '<button type="button" class="btn ghost" id="ucClose">Tutup</button>'}`;
+      <div class="uc-stats">${stat(p.xp, "Total XP")}${stat(p.comments, "Komentar")}${stat(u.joined ? new Date(u.joined).toLocaleDateString("id-ID", { month: "short", year: "2-digit" }) : "-", "Bergabung")}</div>
+      <div class="uc-btns"><button type="button" class="btn ghost" id="ucClose">Tutup</button><a class="btn" href="${uid === me.id ? "#/profil" : "#/user/" + enc(uid)}" id="ucGo">Lihat Profil</a></div>
+      ${uid === me.id ? '<button type="button" class="btn ghost uc-wide" id="ucEdit">Edit profil</button>' : ""}`;
+    $("#ucX", el).onclick = close;
+    wearCardFx(el, p.cfx);
     const go = $("#ucGo", el); if (go) go.onclick = close;
     const ed = $("#ucEdit", el); if (ed) ed.onclick = () => { close(); editProfile(); };
     const cl = $("#ucClose", el); if (cl) cl.onclick = close;
     if (uid !== me.id && u.google) {
-      cl.insertAdjacentHTML("beforebegin", '<button type="button" class="btn ghost" id="ucAdd">Tambah teman</button>');
+      $(".uc", el).insertAdjacentHTML("beforeend", '<button type="button" class="btn ghost uc-wide" id="ucAdd">Tambah teman</button>');
       $("#ucAdd", el).onclick = async () => {
         if (!readProf().google) { close(); return openLogin("menambah teman"); }
         try { await social("add", { to: uid }); toast("Permintaan terkirim"); } catch (er) { toast(er.message); }
@@ -1362,13 +1609,13 @@ async function rankingView() {
     ? `<div class="rk-me"><div class="rk-me-t"><div><small>Posisimu</small><strong>#${me.rank}</strong> <em>dari ${d.total}</em></div><div class="r"><small>Total XP</small><strong>${fmtN(me.xp)}</strong></div></div>
         <div class="rk-bar"><i style="width:${me.pct}%"></i></div>
         <p>${me.rank === 1 ? "Kamu di puncak peringkat!" : `${fmtN(me.gap + 1)} XP lagi untuk melewati ${esc(me.aboveName)}`} · Lv. ${me.level}</p></div>`
-    : `<div class="rk-me"><p style="margin:0 0 12px">Masuk dengan Google untuk ikut peringkat. Nonton anime = +30 XP per judul, baca chapter komik = +40 XP.</p><button type="button" class="btn" data-login="ikut peringkat">Masuk dengan Google</button></div>`;
-  const rest = it.slice(3).map(u => `<button type="button" class="rk-row ${u.id === mine ? "me" : ""}" data-user="${esc(u.id)}"><span class="n">${u.rank}</span>${avatarHtml(onlyEquipped(u), "md")}<div class="m"><b>${nameHtml(u)}</b><div class="rk-lvl">${tagsHtml(u)}<div class="rk-bar sm"><i style="width:${u.pct}%"></i></div></div></div><div class="x"><b>${fmtN(u.xp)}</b><small>XP</small></div></button>`).join("");
-  view.innerHTML = page(`<div class="rk"><div class="rk-head"><div class="rk-ttl"><span class="rk-ico">${ic("trophy")}</span><div><h1>Peringkat</h1><p>${d.total} pengguna bersaing</p></div></div><button type="button" class="icon-btn" id="rkInfo" aria-label="Info">${ic("info")}</button></div>
-    ${it.length ? `<div class="rk-pod">${pod(r2, 2)}${pod(r1, 1)}${pod(r3, 3)}</div>` : '<div class="state">Belum ada peringkat. Jadilah yang pertama!</div>'}
+    : `<div class="rk-me"><p style="margin:0 0 12px">Masuk dengan Google untuk ikut peringkat. Nonton anime = +30 XP per judul, baca chapter komik = +20 XP, nonton +20 XP tiap 5 menit.</p><button type="button" class="btn" data-login="ikut peringkat">Masuk dengan Google</button></div>`;
+  const rankRows = it.map((u,i) => `<button type="button" class="rk-modern-row rank-${i+1} ${u.id===mine?"me":""}" data-user="${esc(u.id)}"><span class="rk-place">${String(u.rank).padStart(2,"0")}</span>${avatarHtml(onlyEquipped(u), "md")}<span class="rk-user"><b>${nameHtml(u)}</b><small>Level ${u.level||1} ${tagsHtml(u)}</small></span><span class="rk-score"><b>${fmtN(u.xp)}</b><small>XP</small></span>${i<3?`<i class="rk-medal">${["✦","◆","●"][i]}</i>`:""}</button>`).join("");
+  view.innerHTML = page(`<div class="rk rk-modern"><div class="rk-head"><div class="rk-ttl"><span class="rk-ico">${ic("trophy")}</span><div><h1>Leaderboard</h1><p>${d.total} kreator dalam peringkat</p></div></div><button type="button" class="icon-btn" id="rkInfo" aria-label="Info">${ic("info")}</button></div>
+    <div class="rk-season"><span class="rk-season-dot"></span><div><b>Hall of Fame</b><small>Perolehan XP tertinggi</small></div><span class="rk-season-count">${it.length} pemain</span></div>
     ${meCard}
-    ${rest ? `<div class="rk-list"><h3>Peringkat 4–${it.length}</h3>${rest}</div>` : ""}</div>`);
-  $("#rkInfo").onclick = () => openSheet(`<h3>Cara dapat XP</h3><p style="margin:0 0 14px;color:var(--mute);line-height:1.7">Nonton anime (riwayat): <b>+30 XP</b> per judul.<br>Baca chapter komik: <b>+40 XP</b> (sekali per chapter).<br>Kirim komentar: <b>+40 XP</b>.<br>Komentarmu dapat like: <b>+10 XP</b> per like.<br>Favorit: <b>+10 XP</b>.<br><br>Hanya akun yang masuk dengan Google yang masuk peringkat.</p>`);
+    ${it.length ? `<div class="rk-list rk-modern-list"><div class="rk-list-title"><h3>Semua peringkat</h3><span>XP TERKUMPUL</span></div>${rankRows}</div>` : '<div class="state">Belum ada peringkat. Jadilah yang pertama!</div>'}</div>`);
+  $("#rkInfo").onclick = () => openSheet(`<h3>Cara dapat XP</h3><p style="margin:0 0 14px;color:var(--mute);line-height:1.7">Nonton 5 menit: <b>+20 XP</b><br>Nonton anime (riwayat): <b>+30 XP</b> per judul.<br>Baca chapter komik: <b>+20 XP</b> (sekali per chapter).<br>Kirim komentar: <b>+40 XP</b>.<br>Komentarmu dapat like: <b>+10 XP</b> per like.<br>Favorit: <b>+10 XP</b>.<br><br>Hanya akun yang masuk dengan Google yang masuk peringkat.</p>`);
   view.onclick = e => { const u = e.target.closest("[data-user]"); if (u) return showUserCard(u.dataset.user); const lg = e.target.closest("[data-login]"); if (lg) openLogin(lg.dataset.login); };
 }
 
@@ -1426,9 +1673,10 @@ async function shopView() {
     if (shopTab === "col") html = SHOP_GROUPS.map(([t, sub, ids, ev]) => {
       const E = ev && w.events?.[ev], on = !!E?.active, list = ids.filter(i => w.shop[i]);
       if (ev && !on && !list.some(has)) return "";
-      const foot = i => has(i) ? useBtn(i) : w.shop[i].event ? (on ? `<button type="button" class="btn claim" data-buy="${i}">Klaim gratis</button>` : '<span class="lvneed">Event berakhir</span>') : `<button type="button" class="btn buy" data-buy="${i}">${coin(w.shop[i].price)}<span>Beli</span></button>`;
+      const foot = i => has(i) ? useBtn(i) : w.shop[i].event && !w.shop[i].price ? (on ? `<button type="button" class="btn claim" data-buy="${i}">Klaim gratis</button>` : '<span class="lvneed">Event berakhir</span>') : w.shop[i].event && !on ? '<span class="lvneed">Event berakhir</span>' : `<button type="button" class="btn buy" data-buy="${i}">${coin(w.shop[i].price)}<span>Beli</span></button>`;
       return `<section class="shop-sec"><div class="shop-h"><h2>${t}</h2><span>${sub}</span></div>${ev && on ? `<div class="shop-ev"><span>🎁</span><div>Border event gratis untuk semua!<small>Klaim sebelum ${esc(E.endText)}. Yang sudah diklaim tetap jadi milikmu selamanya.</small></div></div>` : ""}<div class="shop-grid">${list.map(i => card(i, has(i) ? "owned" : "", foot(i))).join("")}</div></section>`;
     }).join("");
+    else if (shopTab === "card") html = CARD_GROUPS.map(([t, ids]) => `<section class="shop-sec"><div class="shop-h"><h2>${t}</h2><span>Efek kartu nama</span></div><div class="shop-grid">${ids.filter(i => w.cards?.[i]).map(i => { const it = w.cards[i]; return `<div class="shop-it"><div class="si-stage kf-stage"><div class="kf-mini kfx-${i}">${avatarHtml({ name: p.name, avatar: p.avatar, lv, bd: cur }, "md")}<b>${esc(p.name)}</b>${cardFx(i)}</div></div><div class="si-info"><b>${it.name}</b><small>${CARD_FX[i][4]}</small></div><div class="si-foot">${has(i) ? `<button type="button" class="btn ${p.cfx === i ? "" : "ghost"}" data-cfx="${p.cfx === i ? 0 : i}">${p.cfx === i ? "Lepas" : "Pakai"}</button>` : !it.event || (it.price && w.events?.[it.event]?.active) ? `<button type="button" class="btn buy" data-cbuy="${i}">${coin(it.price)}<span>Beli</span></button>` : w.events?.[it.event]?.active ? `<button type="button" class="btn claim" data-cbuy="${i}">Klaim gratis</button>` : '<span class="lvneed">Event berakhir</span>'}</div></div>`; }).join("")}</div></section>`).join("");
     else if (shopTab === "rank") html = `<section class="shop-sec"><div class="shop-h"><h2>Border Rank</h2><span>Terbuka otomatis saat naik level</span></div><div class="shop-grid">${[1, 2, 3, 4, 5, 6, 7, 8].map(i => card(i, rankOpen(i) ? "owned" : "lock", rankOpen(i) ? useBtn(i) : `<span class="lvneed">Butuh Level ${FX.BORDER_MIN[i]}</span>`)).join("")}</div></section>`;
     else {
       const mine = [...[1, 2, 3, 4, 5, 6, 7, 8].filter(rankOpen), ...Object.keys(w.shop).map(Number).filter(has)];
@@ -1443,7 +1691,7 @@ async function shopView() {
     <div class="shop-hero"><div class="sh-l"><small>Border Avatar</small><h1>Toko Border</h1><p>Pilih gaya avatar yang paling kamu banget.</p></div>
       <div class="sh-r">${p.google ? `<div class="sh-bal"><small>Saldo koin</small><div class="coin-big"><i></i><b id="shopCoin">${fmtN(w.coins)}</b></div></div>` : `<button type="button" class="btn" id="shopIn">Masuk untuk membeli</button>`}</div></div>
     <form class="rdm" id="rdmForm"><span class="rdm-ic">${ic("sticker")}</span><input id="rdmCode" placeholder="Punya kode redeem?" maxlength="40" autocomplete="off" aria-label="Kode redeem"><button class="btn">Tukar</button></form>
-    <div class="shop-tabs"><span class="tab-ind"></span>${[["col", "Koleksi"], ["rank", "Rank"], ["own", "Punya"]].map(([k, l]) => `<button type="button" data-t="${k}">${l}</button>`).join("")}</div>
+    <div class="shop-tabs"><span class="tab-ind"></span>${[["col", "Koleksi"], ["card", "Kartu"], ["rank", "Rank"], ["own", "Punya"]].map(([k, l]) => `<button type="button" data-t="${k}">${l}</button>`).join("")}</div>
     <div id="shopBody"></div></div>`);
   draw();
   const si = $("#shopIn"); if (si) si.onclick = needIn;
@@ -1453,11 +1701,27 @@ async function shopView() {
     try { const r = await apiPost("/api/redeem", { uid: p.id, code }); w = r; $("#rdmCode").value = ""; toast(`+${fmtN(r.gained)} koin!`); draw(); } catch (er) { toast(er.message); }
   };
   $("#shopBody").onclick = async e => {
+    const cbuy = e.target.closest("[data-cbuy]"), cuse = e.target.closest("[data-cfx]");
+    if (cbuy || cuse) {
+      if (!p.google) return needIn();
+      try {
+        if (cbuy) {
+          const i = +cbuy.dataset.cbuy, it = w.cards[i];
+          if (!(await askConfirm({ title: `${it.event && !it.price ? "Klaim" : "Beli"} ${it.name}?`, text: it.event && !it.price ? "Gratis selama event dan jadi milikmu selamanya." : `${fmtN(it.price)} koin akan dipakai.`, ok: it.event && !it.price ? "Klaim" : "Beli" }))) return;
+          w = await apiPost("/api/shop/buy", { uid: p.id, id: i }); toast(it.event && !it.price ? "Efek kartu diklaim!" : "Efek kartu dibeli!");
+        } else {
+          const me = readProf(), r = await apiPost("/api/profile", { id: me.id, name: me.name, bio: me.bio, avatar: me.avatar, cfx: +cuse.dataset.cfx });
+          p.cfx = r.cfx || 0; store.set(PROF, { ...readProf(), cfx: p.cfx }); toast(p.cfx ? "Efek dipakai" : "Efek dilepas");
+        }
+        draw();
+      } catch (er) { toast(er.message); }
+      return;
+    }
     const buy = e.target.closest("[data-buy]"), use = e.target.closest("[data-use]");
     if ((buy || use) && !p.google) return needIn();
     if (buy) {
       const i = +buy.dataset.buy;
-      const free = !!w.shop[i].event;
+      const free = !!w.shop[i].event && !w.shop[i].price;
       if (!(await askConfirm({ title: free ? `Klaim ${BD_INFO[i][0]}?` : `Beli ${BD_INFO[i][0]}?`, text: free ? "Gratis selama event berlangsung dan jadi milikmu selamanya." : `${fmtN(w.shop[i].price)} koin akan dipakai.`, ok: free ? "Klaim" : "Beli" }))) return;
       try { w = await apiPost("/api/shop/buy", { uid: p.id, id: i }); toast(free ? "Border diklaim!" : "Border dibeli!"); draw(); } catch (er) { toast(er.message); }
     } else if (use) {
@@ -1513,7 +1777,7 @@ async function adminView() {
   const card2 = (n, l) => `<div class="ad-c"><b>${fmtN(n)}</b><span>${l}</span></div>`;
   view.innerHTML = page(`<div class="ad"><h1>Panel Admin</h1><p class="ad-sub">Pilih menu untuk mulai mengelola RENANIME.</p>
     <nav class="ad-tabs" role="tablist"><button type="button" role="tab" data-tab="home" aria-selected="true">Ringkasan</button><button type="button" role="tab" data-tab="user" aria-selected="false">Pengguna</button><button type="button" role="tab" data-tab="coin" aria-selected="false">Koin</button><button type="button" role="tab" data-tab="info" aria-selected="false">Pengumuman</button><button type="button" role="tab" data-tab="db" aria-selected="false">Cadangan</button><button type="button" role="tab" data-tab="src" aria-selected="false">Sumber</button><button type="button" role="tab" data-tab="log" aria-selected="false">Log</button></nav>
-    <div role="tabpanel" data-pane="home"><section class="ad-box"><h3>Mode maintenance</h3><p class="ad-sub" id="mtSub">Memuat status…</p>
+    <div role="tabpanel" data-pane="home"><section class="ad-box"><h3>Server</h3><p class="ad-sub" id="sysSub">Memuat data server…</p><div class="ad-g" id="sysBox"></div></section><section class="ad-box"><h3>Mode maintenance</h3><p class="ad-sub" id="mtSub">Memuat status…</p>
     <form class="ad-note" id="mtForm"><textarea id="mtMsg" maxlength="200" placeholder="Pesan untuk pengguna (opsional)"></textarea><button class="btn" type="submit" id="mtBtn" style="width:100%" disabled>Nyalakan maintenance</button></form></section><section class="ad-box"><h3>Pengguna</h3><p class="ad-sub">Jumlah akun dan yang aktif minggu ini.</p>
     <div class="ad-g">${card2(st.users.google, "Akun Google")}${card2(st.users.guests, "Profil tamu")}${card2(st.users.active7d, "Aktif 7 hari")}${card2(st.users.admins, "Admin")}</div></section><section class="ad-box"><h3>Aktivitas</h3><p class="ad-sub">Apa yang dilakukan pengguna.</p>
     <div class="ad-g">${card2(st.activity.comments, "Komentar")}${card2(st.activity.chat, "Pesan chat")}${card2(st.activity.reads, "Chapter dibaca")}${card2(st.activity.favs, "Total favorit")}${card2(st.activity.xp, "Total XP")}</div></section><section class="ad-box"><h3>Katalog</h3><p class="ad-sub">Judul unik yang pernah tampil di situs, bukan total isi sumber.</p>
@@ -1525,8 +1789,8 @@ async function adminView() {
     <form class="ad-s" id="adCoinDirect" style="flex-wrap:wrap"><input id="cdDUser" placeholder="@username (kosong = akunku)" maxlength="30" autocomplete="off"><input id="cdDAmt" type="number" inputmode="numeric" placeholder="Jumlah koin" required><button class="btn" type="submit" style="width:100%">Tambah koin</button></form></section><section class="ad-box"><h3>Buat kode redeem</h3><p class="ad-sub">Koin dibagikan ke orang tercepat sesuai jumlah yang kamu tentukan.</p>
     <form class="ad-s" id="adCode" style="flex-wrap:wrap"><input id="cdCode" placeholder="Kode (kosong = acak)" maxlength="24" autocomplete="off"><input id="cdCoins" type="number" inputmode="numeric" min="1" placeholder="Koin" required><input id="cdMax" type="number" inputmode="numeric" min="1" placeholder="Jumlah orang" required>
       <label class="pv-priv" style="width:100%;margin:6px 0 0"><span><b>Kirim ke Public Chat</b></span><input type="checkbox" id="cdAnn" checked></label><button class="btn" type="submit" style="width:100%">Buat kode</button></form>
-    <div class="ad-list" id="cdList"></div></section></div>
-    <div role="tabpanel" data-pane="info" hidden><section class="ad-box"><h3>Kirim pengumuman</h3><p class="ad-sub">Muncul di ikon lonceng semua pengguna.</p>
+    <div class="ad-list" id="cdList"></div></section><section class="ad-box"><h3>Harga shop</h3><p class="ad-sub">Ubah harga lalu tekan Simpan. Item event dengan harga 0 jadi klaim gratis.</p><div id="prList"></div></section></div>
+    <div role="tabpanel" data-pane="info" hidden><section class="ad-box"><h3>Update aplikasi</h3><p class="ad-sub">Pengguna disuruh install versi ini. Kosongkan versi untuk mematikan.</p><form class="ad-note" id="upForm"><input name="version" placeholder="Versi, misal 2.0" maxlength="20"><input name="link" type="url" placeholder="https://link-download" maxlength="500"><textarea name="note" placeholder="Apa yang baru (opsional)" maxlength="300"></textarea><label><input type="checkbox" name="force"> Wajib update (tanpa tombol Nanti)</label><button class="btn" style="width:100%">Simpan update</button></form></section><section class="ad-box"><h3>Kirim pengumuman</h3><p class="ad-sub">Muncul di ikon lonceng semua pengguna.</p>
     <form class="ad-note" id="adNote"><input id="ntTitle" placeholder="Judul informasi" maxlength="80" autocomplete="off" required><textarea id="ntBody" placeholder="Isi informasi (link https:// otomatis bisa diklik)" maxlength="1000" required></textarea>
       <div class="ad-row2"><select id="ntKind"><option value="info">Info</option><option value="update">Update</option><option value="maintenance">Maintenance</option><option value="promo">Promo</option></select>
       <label class="pv-priv" style="margin:0"><span><b>Sematkan</b></span><input type="checkbox" id="ntPin"></label></div><button class="btn" type="submit" style="width:100%">Kirim informasi</button></form>
@@ -1565,6 +1829,23 @@ async function adminView() {
       $("#logList").innerHTML = rows.map(x => `<div class="ad-u"><div class="m"><b>${esc(x.action)}</b><small style="display:block;overflow-wrap:anywhere">${esc(x.detail)}</small><small>${esc(x.by)} · ${esc(fmtWhen(x.at))}</small></div></div>`).join("") || '<div class="rel-none">Belum ada aktivitas.</div>';
     } catch (er) { $("#logList").innerHTML = `<div class="rel-none">${esc(er.message)}</div>`; }
   }
+  // --- monitor server (diperbarui tiap 5 detik selama panel terbuka) ---
+  const size = n => n >= 1073741824 ? (n / 1073741824).toFixed(1) + " GB" : n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.round(n / 1024) + " KB";
+  const meter = (label, val, pct, note) => `<div class="ad-c"><span>${label}</span><b>${val}</b>${pct == null ? "" : `<i class="ad-bar"><i style="width:${pct}%" class="${pct > 85 ? "hot" : ""}"></i></i>`}<span>${note}</span></div>`;
+  const box = $("#sysBox");
+  (async function sys() {
+    if (!document.body.contains(box)) return;
+    try {
+      const x = await apiPost("/api/admin/system", { uid: me.id });
+      const rp = Math.round(100 * x.ram.used / x.ram.total), dp = x.disk ? Math.round(100 * x.disk.used / x.disk.total) : null;
+      box.innerHTML = meter("CPU", x.cpu.percent == null ? "–" : x.cpu.percent + "%", x.cpu.percent, x.cpu.percent == null ? "Tidak terbaca di perangkat ini" : `${x.cpu.cores} core`)
+        + meter("RAM", rp + "%", rp, `${size(x.ram.used)} / ${size(x.ram.total)} · app ${size(x.ram.app)}`)
+        + meter(x.vercel ? "Disk /tmp" : "Disk", dp == null ? "–" : dp + "%", dp, x.disk ? `${size(x.disk.used)} / ${size(x.disk.total)}` : "Tidak terbaca")
+        + meter("Total database", size(x.db.total), null, `Utama ${size(x.db.store)} + cadangan`);
+      $("#sysSub").textContent = x.vercel ? "Vercel: angka milik satu instance, dan database file di sini tidak tersimpan permanen." : `Server nyala ${Math.floor(x.uptime / 3600)} jam ${Math.floor(x.uptime / 60) % 60} menit.`;
+    } catch (er) { $("#sysSub").textContent = `Gagal memuat: ${er.message}`; }
+    setTimeout(sys, 5000);
+  })();
   // --- maintenance ---
   let mtOn = false;
   const paintMt = m => {
@@ -1585,6 +1866,28 @@ async function adminView() {
   const paintCodes = cs => { cdList.innerHTML = cs.map(c => `<div class="ad-u"><div class="m"><b>${esc(c.code)}</b><small>${fmtN(c.coins)} koin · terpakai ${c.used}/${c.max}</small></div><button type="button" class="btn ghost" data-delcode="${esc(c.code)}">Hapus</button></div>`).join("") || '<div class="rel-none">Belum ada kode.</div>'; };
   const codeCall = async body => { try { paintCodes(await apiPost("/api/admin/code", { uid: me.id, ...body })); } catch (er) { toast(er.message); } };
   codeCall({ act: "list" });
+  const upForm = $("#upForm"), upCall = body => apiPost("/api/admin/update", { uid: me.id, ...body }).then(u => {
+    for (const k of ["version", "link", "note"]) upForm.elements[k].value = u[k];
+    upForm.elements.force.checked = u.force;
+  });
+  upCall({}).catch(er => toast(er.message));
+  upForm.onsubmit = e => {
+    e.preventDefault(); const f = upForm.elements;
+    upCall({ act: "set", version: f.version.value, link: f.link.value, note: f.note.value, force: f.force.checked }).then(() => toast("Update disimpan")).catch(er => toast(er.message));
+  };
+  const prList = $("#prList");
+  let prItems = [], prType = "Border";
+  const paintPrices = items => {
+    if (items) prItems = items;
+    const pv = x => x.type === "Border" ? avatarHtml({ name: me.name, avatar: me.avatar, lv: me.lv || 1, bd: x.id }, "md") : `<span class="pr-sw" style="--sw:${CARD_FX[x.id]?.[0] || "#888"}"></span>`;
+    prList.innerHTML = `<div class="pr-tabs">${["Border", "Kartu nama"].map(t => `<button type="button" data-pt="${t}" class="${t === prType ? "on" : ""}">${t}</button>`).join("")}</div><div class="pr-grid">${prItems.filter(x => x.type === prType).map(x => `<form class="pr-card" data-id="${x.id}">${pv(x)}<b>${esc(x.name)}</b><label><i></i><input type="number" inputmode="numeric" min="0" max="1000000" value="${x.price}" required aria-label="Harga ${esc(x.name)}"></label><button class="btn">Simpan</button></form>`).join("")}</div>`;
+  };
+  prList.onclick = e => { const t = e.target.closest("[data-pt]"); if (t) { prType = t.dataset.pt; paintPrices(); } };
+  apiPost("/api/admin/price", { uid: me.id }).then(paintPrices).catch(er => { prList.textContent = er.message; });
+  prList.onsubmit = async e => {
+    e.preventDefault(); const f = e.target;
+    try { prItems = await apiPost("/api/admin/price", { uid: me.id, act: "set", id: +f.dataset.id, price: $("input", f).value }); toast("Harga disimpan"); } catch (er) { toast(er.message); }
+  };
   $("#adCode").onsubmit = async e => { e.preventDefault(); await codeCall({ act: "create", code: $("#cdCode").value, coins: $("#cdCoins").value, max: $("#cdMax").value, announce: $("#cdAnn").checked }); $("#cdCode").value = ""; toast("Kode dibuat"); };
   cdList.onclick = e => { const d = e.target.closest("[data-delcode]"); if (d) codeCall({ act: "delete", code: d.dataset.delcode }); };
   $("#adCoinDirect").onsubmit = async e => {
@@ -1718,7 +2021,6 @@ const nameHtml = u => `${esc(u?.name)}${FX.badge(u)}`;
 // pil level beranimasi; dipakai di semua tempat nama tampil
 const lvTag = (u, extra = "sm") => { const lv = u?.level || u?.lv || 1; return FX.lvPill(lv, FX.fxTier({ lv, fx: u?.fx }), extra); };
 const tagsHtml = u => `<span class="utags">${lvTag(u)}</span>`;
-const numOfId = id => { let h = 7; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) % 90000000; return 10000000 + h; };
 const monthsSince = ts => ts ? Math.max(0, Math.floor((Date.now() - ts) / 2629800000)) : 0;
 // simpan info peran/level terbaru ke profil lokal (untuk cincin di header & tautan Admin)
 function learnMe(r) {
@@ -1767,9 +2069,9 @@ function profilePage(u, self) {
   const avatar = avatarHtml({ name: u.name, avatar: u.avatar, lv, bd: u.bd }, "hero");
   view.innerHTML = `<div class="pf t${tier}">
     ${pfBar(self ? `<a class="pf-set pf-gear" href="#/setting" aria-label="${T("p.setting")}" title="${T("p.setting")}">${ic("gear")}</a>` : "<span></span>")}
-    <div class="pf-hero">
+    <div class="pf-hero ${u.banner ? "has-bnr" : ""}">${bnrHtml(u.banner)}
       <div class="pf-av">${FX.fxHero(avatar, tier)}${self ? `<button type="button" class="pf-cam" id="pfCam" aria-label="${T("e.change")}">${ic("camera")}</button>` : ""}</div>
-      <div class="pf-identity"><h1 class="pf-name"><span>${nameHtml(u)}</span><small>#${u.num || numOfId(u.id)}</small></h1>${u.handle ? `<p class="pf-handle">@${esc(u.handle)}</p>` : ""}
+      <div class="pf-identity"><h1 class="pf-name"><span>${nameHtml(u)}</span>${u.num ? `<small>#${u.num}</small>` : ""}</h1>${u.handle ? `<p class="pf-handle">@${esc(u.handle)}</p>` : ""}
       <div class="pf-tags">${FX.lvPill(lv, FX.tierOf(lv))}${u.owner ? FX.ownerChip(u) : ""}${u.banned ? `<span class="ban-chip">${T("b.banned")}</span>` : ""}</div></div>
       <p class="pf-tt">${T("title." + FX.tierOf(lv))}${u.rank ? ` · <a href="#/ranking">#${u.rank}</a>` : ""}</p>
       ${u.bio ? `<p class="pf-bio">${esc(u.bio)}</p>` : ""}
@@ -1816,32 +2118,100 @@ async function profileView() {
 }
 
 // ---------- pengaturan ----------
+const isApk = /; wv\)/.test(navigator.userAgent);
+function setLite(on) {
+  document.documentElement.classList.toggle("ringan", on);
+  document.documentElement.classList.toggle("lite", on || isApk);
+}
+const liteName = () => document.documentElement.classList.contains("ringan") ? "Nyala" : "Mati";
+const themeName = () => document.documentElement.classList.contains("light") ? "Cerah" : "Gelap";
 async function settingsView() {
   loading();
   const p = readProf();
   let r = null; try { r = await api(`/api/profile?id=${enc(p.id)}`); } catch {}
   learnMe(r);
-  const lv = r?.level || 1, real = FX.tierOf(lv), owner = !!r?.owner, cur = Number.isInteger(r?.fx) ? r.fx : -1;
-  const open = i => i === 0 || owner || (!!p.google && real >= i);
-  const me = { name: p.name, avatar: p.avatar, lv, bd: Number.isInteger(r?.bd) ? r.bd : -1 }, curBd = Number.isInteger(r?.bd) ? r.bd : -1;
-  const bdOpen = i => i === 0 || owner || (!!p.google && lv >= FX.BORDER_MIN[i]);
-  const bdTile = (i, label, sub, on, locked, sample) => `<button type="button" class="bd-tile ${on ? "on" : ""} ${locked ? "lock" : ""}" data-bd="${i}">${avatarHtml(sample, "xl nob")}${i >= 0 ? "" : ""}<span>${label}</span><small>${sub}</small>${locked ? '<svg class="lk" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 9V7a5 5 0 0 0-10 0v2H5v12h14V9zm-8-2a3 3 0 0 1 6 0v2H9z" fill="currentColor"/></svg>' : ""}</button>`;
-  const bdTiles = [bdTile(-1, T("s.bdAuto"), T("bd.0") === "" ? "" : T("bd." + FX.autoBorder(lv)), curBd === -1, false, { ...me, bd: -1 })].concat([0, 1, 2, 3, 4, 5, 6, 7, 8].map(i => bdTile(i, i === 0 ? T("s.bdNone") : T("bd." + i), bdOpen(i) ? (curBd === i ? T("s.fxOn") : "") : T("s.fxLock", { n: FX.BORDER_MIN[i] }), curBd === i, !bdOpen(i), { ...me, bd: i }))).join("");
-  const user = { ...me, owner, verified: !!r?.verified };
-  const fxRow = (i, label, sub, on, locked, prev) => `<button type="button" class="fx-row ${on ? "on" : ""} ${locked ? "lock" : ""}" data-fx="${i}"><span class="fx-prev">${prev}</span><span class="fx-t"><b>${label}</b><small>${sub}</small></span><span class="fx-st">${on ? ic("check") : locked ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 9V7a5 5 0 0 0-10 0v2H5v12h14V9zm-8-2a3 3 0 0 1 6 0v2H9z" fill="currentColor"/></svg>' : ""}</span></button>`;
-  const rows = [fxRow(-1, T("s.fxAuto"), `${T("tier." + real)}`, cur === -1, false, FX.fxHero(avatarHtml(me, "hero nob"), real))]
-    .concat([0, 1, 2, 3, 4].map(i => fxRow(i, T("tier." + i), open(i) ? (cur === i ? T("s.fxOn") : "") : T("s.fxLock", { n: FX.TIER_MIN[i] }), cur === i, !open(i), FX.fxHero(avatarHtml(me, "hero nob"), i)))).join("");
-  view.innerHTML = `<div class="pf st">
-    ${pfBar(`<h2 class="st-ttl">${T("s.title")}</h2><span></span>`)}
-    <section class="st-card st-me"><div class="st-av">${avatarHtml(me, "md")}</div><div class="st-mi"><b>${nameHtml(user)}</b><span>${FX.lvPill(lv, FX.tierOf(lv))}</span></div><button type="button" class="pf-pill sm" id="stEdit">${T("p.edit")}</button></section>
-    <section class="st-card"><h3>${T("s.lang")}</h3><p>${T("s.langDesc")}</p><div class="st-opts">${Object.entries(FX.LANGS).map(([k, n]) => `<button type="button" class="st-opt ${FX.lang === k ? "on" : ""}" data-lang="${k}"><span>${n}</span>${FX.lang === k ? ic("check") : ""}</button>`).join("")}</div></section>
-    <section class="st-card"><h3>${T("s.hist")}</h3><p>${T("s.histDesc")}</p><div class="st-btns"><a class="btn ghost" href="#/riwayat">${ic("history")}${T("s.histOpen")}</a></div>
-      <label class="pv-priv" style="margin:14px 0 0"><span><b>${T("p.histPub")}</b><small>${T("p.histPubDesc")}</small></span><input type="checkbox" id="histPub" ${r?.histPublic ? "checked" : ""}></label></section>
-    <section class="st-card"><h3>Wallpaper chat</h3><div id="stWall"></div></section>
-    <section class="st-card"><h3>${T("s.account")}</h3><div class="st-btns">${p.google ? `${p.admin ? `<a class="btn ghost" href="#/admin">${T("s.admin")}</a>` : ""}<button type="button" class="btn ghost" id="stOut">${T("s.logout")}</button>` : `<button type="button" class="btn" id="stIn">${T("s.login")}</button>`}<button type="button" class="btn ghost danger" id="stDel">Hapus akun</button></div></section>
-    <section class="st-card st-ab"><h3>${T("s.about")}</h3><p>${T("s.data")}</p></section></div>`;
+  const lv = r?.level || 1, owner = !!r?.owner, xp = Math.max(0, Number(r?.xp || 0));
+  const xpAt = n => { const v = Math.max(0, n - 1); return 40 * v + Math.floor(v * v / 4); };
+  const xpFrom = xpAt(lv), xpTo = xpAt(lv + 1), xpPct = Math.max(0, Math.min(100, Math.round((xp - xpFrom) / Math.max(1, xpTo - xpFrom) * 100)));
+  const me = { name: p.name, avatar: p.avatar, lv, bd: Number.isInteger(r?.bd) ? r.bd : -1 };
+  const user = { ...me, owner, admin: !!p.admin, verified: !!r?.verified };
+  const row = (icon, title, sub, action, extra = '') => `<button type="button" class="ps-row" data-ps="${action}"><span class="ps-icon">${ic(icon)}</span><span class="ps-copy"><b>${title}</b>${sub ? `<small>${sub}</small>` : ''}</span>${extra}<span class="ps-chevron">›</span></button>`;
+  view.innerHTML = `<div class="pf ps-page">
+    ${pfBar(`<h2 class="st-ttl">Profil &amp; Pengaturan</h2><span class="st-top-mark">RENANIME</span>`)}
+    <section class="ps-hero ${r?.banner ? "has-bnr" : ""}">${bnrHtml(r?.banner)}
+      <div class="ps-hero-art" aria-hidden="true"></div>
+      <div class="ps-avatar">${avatarHtml(me, "hero")}</div>
+      <h1>${nameHtml(user)}</h1>
+      ${owner ? `<span class="ps-admin">Admin</span>` : (p.admin ? `<span class="ps-admin">Admin</span>` : '')}
+      <div class="ps-level">${FX.lvPill(lv, FX.tierOf(lv))}</div>
+      <div class="ps-xp-line"><span>${fmtN(xp)} XP</span><span>${fmtN(Math.max(0, xpTo - xp))} XP menuju Lv. ${lv + 1}</span></div>
+      <div class="ps-progress"><i style="width:${xpPct}%"></i></div>
+      <button type="button" class="ps-edit" id="stEdit">${ic("edit")} Edit profil</button>
+    </section>
+
+    <h3 class="ps-section-title">Aktivitas</h3>
+    <section class="ps-group">
+      ${row("list", "Statistik", "Waktu nonton & baca, episode, chapter, EXP", "stats")}
+      ${row("star", "Peran & Lencana", "Koleksi badge dan identitas akun", "badges")}
+    </section>
+
+    <h3 class="ps-section-title">Akun</h3>
+    <section class="ps-group">
+      ${row("user", "Profil", "Ubah nama, foto, dan bio", "profile")}
+      ${row("tune", "Privasi", "Atur visibilitas aktivitas akun", "privacy", `<span class="ps-state">${r?.histPublic ? "Publik" : "Pribadi"}</span>`)}
+      ${row("info", "Keamanan & Akun", "Kelola sesi dan akses akun", "security")}
+      ${row("comment", "Tampilan Chat", "Atur wallpaper percakapan", "chat")}
+      ${row("tune", "Bahasa", "Bahasa Indonesia", "language", `<span class="ps-state">${FX.lang === "en" ? "English" : "Indonesia"}</span>`)}
+      ${p.google ? row("user", "Keluar akun", "Keluar atau ganti akun Google", "logout") : row("user", "Masuk akun", "Masuk dengan Google", "login")}
+    </section>
+
+    <h3 class="ps-section-title">Lainnya</h3>
+    <section class="ps-group">
+      ${row("tune", "Tampilan", "Ganti cerah atau gelap", "theme", `<span class="ps-state" id="themeState">${themeName()}</span>`)}
+      ${row("gear", "Mode Ringan", "Kurangi animasi & efek untuk HP kentang", "lite", `<span class="ps-state" id="liteState">${liteName()}</span>`)}
+      ${row("gear", "Pengaturan Aplikasi", "Preferensi dan sesi aplikasi", "app")}
+      ${row("info", "Tentang Renanime", "Informasi singkat tentang aplikasi", "about")}
+    </section>
+
+    <section class="ps-panel" id="psPrivacy" hidden>
+      <div class="ps-panel-head"><b>Privasi riwayat</b><small>Pilih apakah orang lain dapat melihat riwayat tontonanmu.</small></div>
+      <label class="pv-priv"><span><b>Tampilkan riwayat di profil</b><small>Nonaktifkan agar riwayat hanya terlihat olehmu.</small></span><input type="checkbox" id="histPub" ${r?.histPublic ? "checked" : ""}></label>
+    </section>
+    <section class="ps-panel" id="psSecurity" hidden>
+      <div class="ps-panel-head"><b>Keamanan &amp; Akun</b><small>Kelola sesi akun Renanime.</small></div>
+      <div class="ps-actions">${p.google && p.admin ? `<a class="btn ghost" href="#/admin">Panel Admin</a>` : ''}</div>
+    </section>
+    <section class="ps-panel" id="psChat" hidden><div class="ps-panel-head"><b>Tampilan Chat</b><small>Pilih wallpaper untuk percakapan.</small></div><div id="stWall"></div></section>
+    <section class="ps-panel" id="psLanguage" hidden><div class="ps-panel-head"><b>Bahasa aplikasi</b><small>Pilih bahasa antarmuka.</small></div><div class="st-opts">${Object.entries(FX.LANGS).map(([k, n]) => `<button type="button" class="st-opt ${FX.lang === k ? "on" : ""}" data-lang="${k}"><span>${n}</span>${FX.lang === k ? ic("check") : ""}</button>`).join("")}</div></section>
+    <section class="ps-panel" id="psApp" hidden><div class="ps-panel-head"><b>Pengaturan Aplikasi</b><small>Kelola sesi dan data akun di perangkat ini.</small></div><div class="ps-actions"><a class="btn ghost" href="#/riwayat">Buka riwayat</a><button type="button" class="btn ghost danger" id="stDel">Hapus akun</button></div></section>
+    <section class="ps-about" id="psAbout"><div class="ps-about-brand"><span class="ps-logo">R</span><span><b>Renanime</b><small>Anime · Film · Drama · Manga</small></span><em>ABOUT</em></div><p>Renanime adalah ruang hiburan untuk menjelajahi anime, film, drama, dan bacaan favorit dalam satu tempat. Temukan judul baru, lanjutkan tontonan, simpan ke Library, dan susun koleksi sesuai seleramu.</p><div class="ps-tags"><span>Discover</span><span>Watch</span><span>Read</span><span>Collect</span></div><small class="ps-credit">Dibuat untuk menemani waktu luangmu. <b>RENANIME</b></small></section>
+  </div>`;
+  $('[data-ps="lite"]').addEventListener("click", () => {
+    const on = !document.documentElement.classList.contains("ringan");
+    try { localStorage.setItem("rena_lite", on ? "1" : ""); } catch {}
+    setLite(on); $("#liteState").textContent = liteName();
+  });
+  $('[data-ps="theme"]').addEventListener("click", () => {
+    const light = document.documentElement.classList.toggle("light");
+    try { localStorage.setItem("rena_theme", light ? "light" : "dark"); } catch {}
+    $("#themeState").textContent = themeName();
+    $('meta[name="theme-color"]').content = light ? "#ffffff" : "#000000";
+  });
+
   $("#pfBack").onclick = goBack;
   $("#stEdit").onclick = editProfile;
+  const panels = { privacy: "#psPrivacy", security: "#psSecurity", chat: "#psChat", language: "#psLanguage", app: "#psApp" };
+  $$("[data-ps]").forEach(b => b.onclick = () => {
+    const action = b.dataset.ps;
+    if (action === "stats") { location.hash = "#/statistik"; return; }
+    if (action === "badges") { location.hash = "#/border"; return; }
+    if (action === "profile") { editProfile(); return; }
+    if (action === "about") { $("#psAbout").scrollIntoView({ behavior: "smooth", block: "center" }); return; }
+    if (action === "logout") { logout(); return; }
+    if (action === "login") { openLogin(""); return; }
+    const target = panels[action];
+    if (target) { const panel = $(target), willOpen = panel.hidden; Object.values(panels).forEach(sel => { $(sel).hidden = true; }); panel.hidden = !willOpen; if (willOpen) panel.scrollIntoView({ behavior: "smooth", block: "nearest" }); }
+  });
   $("#stDel").onclick = async () => {
     if (!(await askConfirm({ title: "Hapus akun?", text: "Profil, koin, teman, pesan, note, dan komentarmu dihapus permanen. Tidak bisa dibatalkan.", ok: "Hapus akun", cancel: "Batal" }))) return;
     try {
@@ -1863,20 +2233,6 @@ async function settingsView() {
   if ($("#stIn")) $("#stIn").onclick = () => openLogin("");
   if ($("#stOut")) $("#stOut").onclick = logout;
   $$(".st-opt").forEach(b => b.onclick = () => { FX.setLang(b.dataset.lang); toast(T("s.langSaved")); settingsView(); });
-  $$(".bd-tile").forEach(b => b.onclick = async () => {
-    const i = +b.dataset.bd;
-    if (b.classList.contains("lock")) return toast(p.google || owner ? T("s.fxLock", { n: FX.BORDER_MIN[i] }) : T("s.fxNeedLogin"));
-    if (!p.google && !owner) return toast(T("s.fxNeedLogin"));
-    try { await apiPost("/api/profile", { id: p.id, name: p.name, bio: p.bio, avatar: p.avatar, bd: i }); toast(T("s.bdSaved")); settingsView(); }
-    catch (er) { toast(er.message || T("s.fxFail")); }
-  });
-  $$(".fx-row").forEach(b => b.onclick = async () => {
-    const i = +b.dataset.fx;
-    if (b.classList.contains("lock")) return toast(p.google || owner ? T("s.fxLock", { n: FX.TIER_MIN[i] }) : T("s.fxNeedLogin"));
-    if (!p.google && !owner) return toast(T("s.fxNeedLogin"));
-    try { await apiPost("/api/profile", { id: p.id, name: p.name, bio: p.bio, avatar: p.avatar, fx: i }); toast(T("s.fxSaved")); settingsView(); }
-    catch (er) { toast(er.message || T("s.fxFail")); }
-  });
 }
 
 // ---------- stiker ----------
@@ -1966,16 +2322,17 @@ async function kdetailView(slug) {
   const rd = c => `#/baca/${enc(slug)}/${enc(c.slug)}`;
   const chip = x => x ? `<span class="wchip">${esc(x)}</span>` : "";
   const chLabel = c => /chapter|ch\.?\s*\d/i.test(c.title || "") ? c.title : `Chapter ${c.title || c.slug}`;
-  const chItem = c => `<a class="ep-row ${c.slug === pos ? "on" : ""}" href="${rd(c)}"><div class="ep-th">${d.cover ? `<img loading="lazy" src="${esc(kimg(d.cover))}" alt="" onerror="this.remove()">` : ""}<span class="ep-pl">${ic("book")}</span></div><div class="ep-tx"><strong>${esc(chLabel(c))}</strong>${c.date ? `<small>${esc(c.date)}</small>` : ""}</div></a>`;
+  const chItem = c => chRow(rd(c), chLabel(c), c.date ? String(fmtDate(c.date) || c.date) : "", false, d.cover ? kimg(d.cover) : "");
   const LIM = 100;
-  view.innerHTML = page(`<div class="kd">
-    <div class="kd-top"><div class="kd-cover">${d.cover ? `<img src="${esc(kimg(d.cover))}" alt="${esc(d.title)}">` : ""}</div>
-      <div class="kd-info"><h2>${esc(d.title)}</h2>${d.altTitle ? `<p class="kd-alt">${esc(d.altTitle)}</p>` : ""}<div class="kd-chips">${chip(d.label)}${chip(d.status)}</div>${d.author ? `<p class="kd-m">${esc(d.author)}</p>` : ""}${d.genre ? `<p class="kd-m">${esc(d.genre)}</p>` : ""}</div></div>
-    ${d.synopsis ? `<p class="kd-syn">${esc(d.synopsis)}</p>` : ""}
-    <div class="kd-act">${resume ? `<a class="btn" href="${rd(resume)}">${ic("book")}Lanjut baca</a>` : ""}${first ? `<a class="btn ${resume ? "ghost" : ""}" href="${rd(first)}">${resume ? "Dari awal" : `${ic("book")}Mulai baca`}</a>` : ""}${newest && newest !== first ? `<a class="btn ghost" href="${rd(newest)}">Chapter terbaru</a>` : ""}</div>
-    <h3 class="kd-h">Chapter (${chs.length})</h3>
+  view.innerHTML = `<div class="dt dt2" style="--cover:url('${d.cover ? esc(kimg(d.cover)) : ""}')">
+    ${dtTop()}
+    ${dtHead({ title: d.title, poster: d.cover ? `<img src="${esc(kimg(d.cover))}" alt="${esc(d.title)}">` : "", type: d.label || "Komik", status: d.status, syn: d.synopsis })}
+    <div class="dt-act">${resume || first ? `<a class="btn lg dt-play" href="${rd(resume || first)}">${ic("book")}${resume ? "Lanjut baca" : "Mulai baca"}</a>` : ""}</div>
+    <div class="kd-act">${resume && first ? `<a class="btn ghost" href="${rd(first)}">Dari awal</a>` : ""}${newest && newest !== first ? `<a class="btn ghost" href="${rd(newest)}">Chapter terbaru</a>` : ""}</div>
+    ${d.synopsis || d.author || d.genre ? `<details class="dt-info"><summary>Ringkasan</summary><p class="dt-syn">${esc([d.altTitle, d.author, d.genre].filter(Boolean).join(", "))}</p><p class="dt-syn">${esc(d.synopsis || "")}</p></details>` : ""}
+    <h3 class="dt-h">${chs.length} bab</h3>
     ${chs.length ? `<div class="ep-list" id="kdChs">${chs.slice(0, LIM).map(chItem).join("")}</div>${chs.length > LIM ? `<button type="button" class="btn ghost kd-more" id="kdMore">Tampilkan semua chapter</button>` : ""}` : '<div class="state" style="padding:30px 10px">Belum ada chapter.</div>'}
-  </div>`);
+  </div>`;
   const more = $("#kdMore");
   if (more) more.onclick = () => { $("#kdChs").innerHTML = chs.map(chItem).join(""); more.remove(); };
 }
@@ -2001,11 +2358,23 @@ async function bacaView(slug, chSlug) {
       <button type="button" class="btn ghost kr-pick" id="krPick">${esc(title)}${chs.length ? ` · ${i + 1 > 0 ? chs.length - i : "?"}/${chs.length}` : ""}</button>
       ${next ? `<a class="icon-btn" href="${go(next)}" aria-label="Chapter berikutnya">${ic("chev-r")}</a>` : `<span class="icon-btn off"></span>`}</div></div>`;
   const kr = $("#kr");
-  // +40 XP bila chapter dibaca >= 8 detik (khusus akun Google, sekali per chapter)
-  if (readProf().google) setTimeout(async () => {
-    if (!location.hash.includes(`/baca/${enc(slug)}/${enc(chSlug)}`)) return;
-    try { const r = await apiPost("/api/xp/read", { uid: readProf().id, key: `${slug}|${chSlug}` }); if (r?.gained) toast(`+${r.gained} XP`); } catch {}
-  }, 8500);
+  // +20 XP setelah halaman terakhir terlihat (minimal 8 detik di chapter, sekali per chapter)
+  if (readProf().google) {
+    const opened = Date.now(), last = $("#krPages img:last-of-type");
+    if (last) {
+      const io = new IntersectionObserver(([e]) => {
+        if (!last.isConnected) return io.disconnect();
+        if (!e.isIntersecting || !last.naturalHeight) return;
+        io.disconnect();
+        setTimeout(async () => {
+          if (!last.isConnected) return;
+          try { const r = await apiPost("/api/xp/read", { uid: readProf().id, key: `${slug}|${chSlug}` }); if (r?.gained) toast(`+${r.gained} XP`); } catch {}
+        }, Math.max(0, 8500 - (Date.now() - opened)));
+      });
+      io.observe(last);
+      last.addEventListener("load", () => { io.unobserve(last); io.observe(last); }); // gambar telat dimuat
+    }
+  }
   // ketuk layar = tampil/sembunyi bar; scroll turun = sembunyi, scroll naik atau mentok bawah = tampil
   $("#krPages").addEventListener("click", e => { if (!e.target.closest("a,button")) kr.classList.toggle("ui"); });
   let lastY = scrollY;
@@ -2093,7 +2462,7 @@ function stickerTray(onPick, me) {
   });
 }
 // wallpaper chat: diatur di Pengaturan, disimpan di perangkat ini saja
-const WALLS = ["", "linear-gradient(160deg,#1b1240,#0d0b12 70%)", "linear-gradient(160deg,#06303a,#0d0b12 75%)", "linear-gradient(160deg,#3a1030,#140b1c 75%)", "radial-gradient(rgba(146,119,255,.22) 1.5px,transparent 2px) 0 0/22px 22px,#100d18"];
+const WALLS = ["", "linear-gradient(160deg,#28282a,#0d0b12 70%)", "linear-gradient(160deg,#06303a,#0d0b12 75%)", "linear-gradient(160deg,#3a1030,#141314 75%)", "radial-gradient(rgba(186,185,189,.22) 1.5px,transparent 2px) 0 0/22px 22px,#121213"];
 const WALL_KEY = "rena_wall";
 const readWall = () => { try { return localStorage.getItem(WALL_KEY) || ""; } catch { return ""; } };
 const wallCss = v => v.startsWith("data:") ? `linear-gradient(rgba(0,0,0,.45),rgba(0,0,0,.45)),url("${v}") center/cover` : v;
@@ -2147,29 +2516,32 @@ function swipeReply(list, rowSel, onReply) {
 }
 async function chatView() {
   clearInterval(chatTimer);
-  view.innerHTML = `<div class="chat-full">
-    <div class="ch-top"><button type="button" class="icon-btn" id="chBack" aria-label="Kembali">${ic("arrow-l")}</button>
-      <div class="ch-ttl"><h2>Chat Global</h2></div></div>
+  const me = readProf();
+  view.innerHTML = `<div class="chat-full pc">
+    <div class="ch-top"><button type="button" class="icon-btn" id="chBack" aria-label="Kembali"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <div class="ch-ttl"><h2>Public Chat</h2></div><a class="icon-btn" href="#/teman" aria-label="Chat teman">${ic("comment")}</a></div>
     <div class="ch-list" id="chList"><div class="rel-none">Memuat chat…</div></div>
     <div class="stk-tray" id="stkTray" hidden>
       <form class="stk-sf" id="stkSf"><button type="button" class="icon-btn" id="stkBack" aria-label="Kembali" hidden>${ic("arrow-l")}</button><input id="stkQ2" type="search" placeholder="Cari stiker…" maxlength="60" autocomplete="off"><button class="btn" type="submit">Cari</button></form>
       <div id="stkBody"></div></div>
     <button type="button" class="ch-down" id="chDown" aria-label="Ke pesan terbaru" hidden>↓</button>
     <div class="ch-re" id="chRe" hidden><div><b></b><span></span></div><button type="button" aria-label="Batal membalas">×</button></div>
-    <div class="ch-form"><button type="button" class="ch-stkbtn" id="chStk" aria-label="Stiker">${ic("sticker")}</button><button type="button" class="ch-stkbtn" id="chRec" aria-label="Bagikan film, anime, atau komik">${ic("star")}</button><textarea id="chText" rows="1" maxlength="300" placeholder="Silakan masukkan pesan…"></textarea><small class="ch-count" id="chCount">0/300</small><button type="button" class="cm-send" id="chSend" aria-label="Kirim">${ic("send")}</button></div></div>`;
+    <div class="ch-form">${avatarHtml(me, "md")}<div class="pc-in"><button type="button" class="ch-stkbtn" id="chRec" aria-label="Bagikan film, anime, atau komik">${ic("star")}</button><textarea id="chText" rows="1" maxlength="300" placeholder="Tulis pesan…"></textarea><button type="button" class="ch-stkbtn" id="chStk" aria-label="Stiker">${ic("sticker")}</button><small class="ch-count" id="chCount">0/300</small><button type="button" class="cm-send" id="chSend" aria-label="Kirim">${ic("send")}</button></div></div></div>`;
   $("#chBack").onclick = () => history.length > 1 ? history.back() : (location.hash = "#/");
-  const list = $("#chList"), ta = $("#chText"), me = readProf();
+  const list = $("#chList"), ta = $("#chText");
   applyWall(list);
   let last = 0, first = true, seen = new Set();
   const timeOf = t => new Date(t).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
   let prev = null;
+  // hari ini: jam saja; hari lain: "3 Des 23.08"
+  const stamp = t => new Date(t).toDateString() === new Date().toDateString() ? timeOf(t) : `${new Date(t).toLocaleDateString("id-ID", { day: "numeric", month: "short" })} ${timeOf(t)}`;
   const dayOf = t => new Date(t).toLocaleDateString("id-ID", { weekday: "long", day: "numeric", month: "long" });
   const row = m => {
     const newDay = !prev || dayOf(prev.at) !== dayOf(m.at), cont = !newDay && prev.user.id === m.user.id && m.at - prev.at < 5 * 60e3;
     prev = m;
-    return `${newDay ? `<div class="ch-day">${dayOf(m.at)}</div>` : ""}<div class="ch-m ${m.user.id === me.id ? "mine" : ""} ${cont ? "cont" : ""}" data-id="${esc(m.id)}" data-name="${esc(m.user.name)}">
+    return `<div class="ch-m ${m.user.id === me.id ? "mine" : ""} ${cont ? "cont" : ""}" data-id="${esc(m.id)}" data-name="${esc(m.user.name)}">
     <button type="button" class="cm-av" data-user="${esc(m.user.id)}" aria-label="Lihat profil">${avatarHtml(m.user, "md")}</button>
-    <div class="ch-col"><div class="ch-b ${m.sticker ? "stk" : ""}">${m.re ? `<button type="button" class="ch-q" data-q="${esc(m.re.id)}"><b>${esc(m.re.name)}</b><span>${esc(m.re.text)}</span></button>` : ""}<div class="ch-n"><b data-user="${esc(m.user.id)}" style="color:hsl(${hueOf(m.user.name)} 85% 80%)">${nameHtml(m.user)}</b><small>#${m.user.num || numOfId(m.user.id)}</small></div><div class="ch-tags">${tagsHtml(m.user)}${m.user.owner ? FX.ownerChip(m.user) : ""}</div>${m.sticker ? `<img class="ch-stk" loading="lazy" src="${esc(img(m.sticker))}" alt="stiker">` : ""}${m.rec ? recCard(m.rec) : ""}${m.text ? `<p>${esc(m.text)}</p>` : ""}${m.code ? `<div class="ch-code"><span>${m.codeLeft > 0 ? `Sisa ${m.codeLeft} slot` : "Habis"}</span><button type="button" class="btn" data-claim="${esc(m.code)}" ${m.codeLeft > 0 ? "" : "disabled"}>Claim</button></div>` : ""}<time class="ch-time">${timeOf(m.at)}</time></div></div></div>`;
+    <div class="ch-col"><div class="ch-b ${m.sticker ? "stk" : ""}">${m.re ? `<button type="button" class="ch-q" data-q="${esc(m.re.id)}"><b>${esc(m.re.name)}</b><span>${esc(m.re.text)}</span></button>` : ""}<div class="ch-n"><b data-user="${esc(m.user.id)}" style="color:hsl(${hueOf(m.user.name)} 85% 80%)">${nameHtml(m.user)}</b></div><div class="ch-tags">${tagsHtml(m.user)}${m.user.owner ? FX.ownerChip(m.user) : ""}</div>${m.sticker ? `<img class="ch-stk" loading="lazy" src="${esc(img(m.sticker))}" alt="stiker">` : ""}${m.rec ? recCard(m.rec) : ""}${m.text ? `<p>${esc(m.text)}</p>` : ""}${m.code ? `<div class="ch-code"><span>${m.codeLeft > 0 ? `Sisa ${m.codeLeft} slot` : "Habis"}</span><button type="button" class="btn" data-claim="${esc(m.code)}" ${m.codeLeft > 0 ? "" : "disabled"}>Claim</button></div>` : ""}<time class="ch-time">${stamp(m.at)}</time></div></div></div>`;
   };
   async function poll() {
     if (!document.body.contains(list)) return clearInterval(chatTimer);
@@ -2218,7 +2590,7 @@ async function chatView() {
   };
   const grow = () => { ta.style.height = "auto"; ta.style.height = Math.min(110, ta.scrollHeight) + "px"; };
   ta.oninput = () => { grow(); $("#chCount").textContent = `${ta.value.length}/300`; };
-  if (!me.google) { ta.readOnly = true; ta.placeholder = "Masuk dengan Google untuk ikut chat"; ta.onfocus = () => { ta.blur(); openLogin("chat"); }; }
+  if (!me.google) { ta.readOnly = true; ta.placeholder = "Masuk dulu untuk chat"; ta.onfocus = () => { ta.blur(); openLogin("chat"); }; }
   const send = async () => {
     if (!me.google) return openLogin("chat");
     const text = ta.value.trim(); if (!text) return;
@@ -2226,6 +2598,7 @@ async function chatView() {
     catch (e) { profSynced = false; toast(e.message); }
   };
   $("#chSend").onclick = send;
+  ["#chSend", "#chRec"].forEach(q => $(q).onpointerdown = e => e.preventDefault()); // fokus tetap di kolom ketik
   $("#chRec").onclick = () => {
     if (!me.google) return openLogin("chat");
     openRecPicker(async (rec, caption) => {
@@ -2250,7 +2623,9 @@ async function chatView() {
     if (rw && me.google) msgMenu(rw);
   });
   await poll();
-  chatTimer = setInterval(poll, 3000);
+  // mode ringan: cek pesan lebih jarang, dan berhenti saat layar tidak dibuka
+  const ringan = document.documentElement.classList.contains("ringan");
+  chatTimer = setInterval(() => { if (!ringan || !document.hidden) poll(); }, ringan ? 7000 : 3000);
 }
 
 // ---------- profil publik (melihat profil orang lain) ----------
@@ -2351,7 +2726,8 @@ function openNoteComposer(mine, done) {
 }
 
 // ---------- rekomendasi judul lewat pesan ----------
-const recHref = s => s.mediaType === "movie" ? `#/movie/${enc(s.id || s.detailId)}` : s.mediaType === "komik" ? `#/kdetail/${enc(s.slug)}` : s.mediaType === "drama" ? `#/drama/${enc(s.id)}` : `#/anime/${enc(s.slug)}`;
+const recHref = s => recHrefRaw(s).replace(/'/g, "%27"); // server menolak tanda petik
+const recHrefRaw = s => s.mediaType === "movie" ? `#/movie/${enc(s.id || s.detailId)}` : s.mediaType === "komik" ? `#/kdetail/${enc(s.slug)}` : s.mediaType === "drama" ? `#/drama/${enc(s.id)}` : `#/anime/${enc(s.slug)}`;
 const recKind = s => s.mediaType === "komik" ? "Manga / Komik" : s.mediaType === "movie" ? "Film" : s.mediaType === "drama" ? "Drama" : s.label || "Anime";
 const recCard = r => `<a class="rec-card" href="${esc(r.href)}">${r.poster ? `<img loading="lazy" src="${esc(img(r.poster))}" alt="">` : ""}<span><b>${esc(r.title)}</b><small>${esc(r.kind)}</small><em>Ketuk untuk detail</em></span></a>`;
 function openRecPicker(onPick, draft = "") {
@@ -2361,7 +2737,7 @@ function openRecPicker(onPick, draft = "") {
       <div class="rec-list"></div></div>
     <form class="rec-send" hidden><div class="rec-prev"></div>
       <textarea class="rec-cap" rows="3" maxlength="300" placeholder="Tulis caption, misalnya: wajib nonton ini" aria-label="Caption"></textarea>
-      <div class="rec-act"><button type="button" class="btn ghost">Ganti judul</button><button class="btn">Kirim</button></div></form>`);
+      <p class="rec-err" role="alert"></p><div class="rec-act"><button type="button" class="btn ghost">Ganti judul</button><button class="btn">Kirim</button></div></form>`);
   const q = $(".rec-q", el), list = $(".rec-list", el), step = $(".rec-step", el), form = $(".rec-send", el), cap = $(".rec-cap", el), tabs = $(".rec-tabs", el);
   let items = [], timer = 0, tok = 0, busy = false, kind = "trending", pick = null;
   cap.value = draft;
@@ -2382,13 +2758,13 @@ function openRecPicker(onPick, draft = "") {
     const s = items[+b.dataset.i];
     pick = { href: recHref(s), title: s.title, poster: s.poster, kind: recKind(s) };
     $(".rec-prev", el).innerHTML = recCard(pick).replace(/ href="[^"]*"/, "");
-    step.hidden = true; form.hidden = false; cap.focus();
+    step.hidden = true; form.hidden = false; $(".rec-err", el).textContent = ""; // tanpa fokus otomatis, supaya keyboard tidak menutupi tombol Kirim
   };
   $(".rec-act .ghost", el).onclick = () => { form.hidden = true; step.hidden = false; };
   form.onsubmit = async e => {
     e.preventDefault(); if (busy) return; busy = true;
     try { await onPick(pick, cap.value.trim()); close(); toast("Rekomendasi terkirim"); }
-    catch (er) { busy = false; toast(er.message); }
+    catch (er) { busy = false; $(".rec-err", el).textContent = `Gagal kirim: ${er.message}`; }
   };
   load();
 }
@@ -2700,106 +3076,58 @@ function mountComments(box, key) {
   load();
 }
 
-// ---------- dock liquid glass ----------
-const DOCK_KEYS = ["home", "movie", "schedule", "fav", "profile"];
-const chromiumGlass = /\bChrome\/\d+/.test(navigator.userAgent) && !/\bFirefox\//.test(navigator.userAgent);
-// peta perpindahan (displacement) untuk efek refraksi di tepi kaca
-function glassMap(w, h, r, bezel, power) {
-  const c = document.createElement("canvas"); c.width = w; c.height = h;
-  const ctx = c.getContext("2d"), id = ctx.createImageData(w, h), d = id.data, hw = w / 2, hh = h / 2;
-  const sd = (x, y) => {
-    const qx = Math.abs(x) - (hw - r), qy = Math.abs(y) - (hh - r);
-    return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
-  };
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const px = x + .5 - hw, py = y + .5 - hh, depth = -sd(px, py);
-    let R = 128, G = 128;
-    if (depth >= 0 && depth < bezel) {
-      const gx = sd(px + .75, py) - sd(px - .75, py), gy = sd(px, py + .75) - sd(px, py - .75), len = Math.hypot(gx, gy) || 1;
-      const k = Math.pow(1 - depth / bezel, power);
-      R = 128 + 127 * (-gx / len) * k; G = 128 + 127 * (-gy / len) * k;
-    }
-    const i = (y * w + x) * 4; d[i] = R; d[i + 1] = G; d[i + 2] = 128; d[i + 3] = 255;
-  }
-  ctx.putImageData(id, 0, 0);
-  return c.toDataURL();
-}
-function applyGlass(el, id, o) {
-  const w = Math.round(el.offsetWidth), h = Math.round(el.offsetHeight);
-  if (w < 8 || h < 8) return;
-  const NS = "http://www.w3.org/2000/svg", defs = $("#lgdefs");
-  let f = document.getElementById(id);
-  if (!f) {
-    f = document.createElementNS(NS, "filter"); f.id = id;
-    f.setAttribute("x", "0"); f.setAttribute("y", "0"); f.setAttribute("width", "100%"); f.setAttribute("height", "100%");
-    f.setAttribute("color-interpolation-filters", "sRGB"); defs.appendChild(f);
-  }
-  f.innerHTML = `<feImage href="${glassMap(w, h, h / 2, o.bezel, o.power)}" x="0" y="0" width="${w}" height="${h}" preserveAspectRatio="none" result="map"/><feDisplacementMap in="SourceGraphic" in2="map" scale="${o.scale}" xChannelSelector="R" yChannelSelector="G"/>`;
-  const val = `blur(${o.blur}px) url(#${id}) saturate(1.7) brightness(1.08)`;
-  el.style.webkitBackdropFilter = val; el.style.backdropFilter = val;
-}
+// ---------- floating glass dock (CSS-only, ringan) ----------
+const DOCK_KEYS = ["home", "schedule", "library", "profile"];
 function initDock() {
-  const dock = $("#dock"), bar = $(".gnav", dock), ind = $("#ind"), tabs = $$(".tab", dock);
+  const dock = $("#dock"), ind = $("#ind"), tabs = $$(".tab", dock);
   let active = -1, dragging = false, moved = false, startX = 0, downIdx = -1, curX = 0;
-  const place = (x, sc = 1) => { curX = x; ind.style.transform = `translateX(${x}px) scale(${sc})`; };
+  const place = x => { curX = x; ind.style.transform = `translateX(${x}px)`; };
   const mark = i => tabs.forEach((t, k) => t.classList.toggle("on", k === i));
   const nearest = cx => {
-    let b = 0, bd = 1e9;
-    tabs.forEach((t, k) => { const d = Math.abs(t.offsetLeft + t.offsetWidth / 2 - cx); if (d < bd) { bd = d; b = k; } });
-    return b;
+    let best = 0, distance = Infinity;
+    tabs.forEach((t, k) => { const d = Math.abs(t.offsetLeft + t.offsetWidth / 2 - cx); if (d < distance) { distance = d; best = k; } });
+    return best;
   };
   function set(i) {
     active = i; mark(i);
     if (i < 0) { ind.classList.remove("show"); return; }
-    const t = tabs[i], first = !ind.classList.contains("show");
-    if (first) ind.style.transition = "none";
-    ind.style.width = t.offsetWidth + "px"; place(t.offsetLeft);
-    if (first) { void ind.offsetWidth; ind.style.transition = ""; }
-    ind.classList.add("show");
+    const t = tabs[i];
+    ind.style.width = t.offsetWidth + "px"; place(t.offsetLeft); ind.classList.add("show");
   }
   dock.addEventListener("pointerdown", e => {
     if (e.button > 0) return;
     const t = e.target.closest(".tab"); if (!t) return;
     downIdx = tabs.indexOf(t); dragging = true; moved = false; startX = e.clientX;
-    dock.setPointerCapture(e.pointerId); dock.classList.add("drag");
-    if (active < 0) { ind.style.transition = "none"; ind.style.width = t.offsetWidth + "px"; place(t.offsetLeft, 1.12); void ind.offsetWidth; ind.style.transition = ""; ind.classList.add("show"); }
-    else place(curX, 1.12);
+    try { dock.setPointerCapture(e.pointerId); } catch {}
   });
   dock.addEventListener("pointermove", e => {
     if (!dragging) return;
-    if (!moved && Math.abs(e.clientX - startX) > 5) moved = true;
+    if (!moved && Math.abs(e.clientX - startX) > 7) moved = true;
     if (!moved) return;
-    const r = dock.getBoundingClientRect(), w = ind.offsetWidth;
+    const rect = dock.getBoundingClientRect(), w = ind.offsetWidth || tabs[downIdx].offsetWidth;
     const min = tabs[0].offsetLeft, max = tabs[tabs.length - 1].offsetLeft;
-    place(Math.min(max, Math.max(min, e.clientX - r.left - w / 2)), 1.12);
+    if (!ind.classList.contains("show")) { ind.style.width = w + "px"; ind.classList.add("show"); }
+    place(Math.min(max, Math.max(min, e.clientX - rect.left - w / 2)));
     mark(nearest(curX + w / 2));
   });
   const finish = (e, cancel) => {
     if (!dragging) return;
-    dragging = false; dock.classList.remove("drag");
+    dragging = false;
     try { dock.releasePointerCapture(e.pointerId); } catch {}
-    const idx = cancel ? -1 : moved ? nearest(curX + ind.offsetWidth / 2) : downIdx;
-    const prev = active;
-    if (idx < 0) { set(prev); return; }
-    set(idx);
-    if (idx !== prev) location.hash = tabs[idx].dataset.href;
-    else scrollTo({ top: 0 });
+    const idx = cancel ? active : moved ? nearest(curX + ind.offsetWidth / 2) : downIdx;
+    if (idx < 0) { set(active); return; }
+    const previous = active; set(idx);
+    if (idx !== previous) location.hash = tabs[idx].dataset.href;
+    else if (!moved) scrollTo({top:0,behavior:"smooth"});
   };
   dock.addEventListener("pointerup", e => finish(e, false));
   dock.addEventListener("pointercancel", e => finish(e, true));
   dock.addEventListener("click", e => {
-    if (e.detail !== 0) return; // hanya keyboard; mouse/sentuh ditangani pointer
+    if (e.detail !== 0) return;
     const t = e.target.closest(".tab"); if (t) location.hash = t.dataset.href;
   });
-  const glass = () => {
-    if (!chromiumGlass) return;
-    applyGlass(bar, "lg-bar", { bezel: 22, scale: 28, power: 1.7, blur: 7 });
-    applyGlass(ind, "lg-ind", { bezel: 18, scale: 36, power: 1.4, blur: 2 });
-  };
-  let raf = 0;
-  const ro = new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { set(active); glass(); }); });
-  ro.observe(bar); ro.observe(ind);
-  return { set };
+  window.addEventListener("resize", () => { if (active >= 0) set(active); }, {passive:true});
+  return {set};
 }
 const dockApi = initDock();
 
@@ -2937,17 +3265,17 @@ addEventListener("scroll", onScroll, { passive: true });
 function setNav(a, b) {
   let key = "";
   if (!a) key = "home";
-  else if (a === "list") key = ["ongoing", "movie"].includes(b) ? "movie" : b === "komik" ? "movie" : ["trending", "recommendation", "donghua", "toku", "animemovie", "upcoming"].includes(b) ? "home" : "";
-  else if (["komik", "kdetail", "baca"].includes(a)) key = "movie";
+  else if (a === "list") key = ["ongoing", "movie"].includes(b) ? "home" : b === "komik" ? "home" : ["trending", "recommendation", "donghua", "toku", "animemovie", "upcoming"].includes(b) ? "home" : "";
+  else if (["komik", "kdetail", "baca"].includes(a)) key = "home";
   else if (a === "jadwal") key = "schedule";
-  else if (a === "favorit") key = "fav";
+  else if (["favorit", "library", "riwayat", "koleksi"].includes(a)) key = "library";
   else if (["profil", "setting", "border"].includes(a)) key = "profile";
   dockApi.set(DOCK_KEYS.indexOf(key));
   document.body.classList.toggle("is-home", !a);
   document.body.classList.toggle("is-watch", a === "watch" || a === "baca" || (a === "drama" && !!location.hash.split("/")[3]));
   document.body.classList.toggle("is-baca", a === "baca");
   document.body.classList.toggle("is-chat", a === "chat");
-  document.body.classList.toggle("is-detail", a === "anime");
+  document.body.classList.toggle("is-detail", a === "anime" || a === "movie" || a === "kdetail" || (a === "drama" && !location.hash.split("/")[3]));
   document.body.classList.toggle("is-prof", a === "profil" || a === "user" || a === "setting");
 }
 let dramaCleanup = () => {};
@@ -2962,14 +3290,13 @@ async function dramaWatch(m, slug, n, { base, key, remember }) {
     <div class="player" id="player"><div class="state">Memuat episode…</div></div>
     <div class="wv-info"><div class="wv-ep"><small>${esc(m.title)}</small><h2>Episode ${n}</h2></div><div class="wv-ct"><b>${i + 1}</b><span>/ ${m.episodes.length}</span></div></div>
     <div class="wv-bar">
-      <button type="button" class="wv-chip" id="wvQ"><i id="wvQb">Auto</i><span>Ganti</span></button>
-      <button type="button" class="wv-chip" id="wvS" hidden><i id="wvSb">S1</i><span>Ganti Server</span></button>
-      <a class="wv-chip ic-only ${prev ? "" : "dis"}" ${prev ? `href="${href(prev)}"` : ""} aria-label="Episode sebelumnya">${ic("chev-l")}</a>
-      <a class="wv-chip ic-only ${next ? "pri" : "dis"}" ${next ? `href="${href(next)}"` : ""} aria-label="Episode berikutnya">${ic("chev-r")}</a>
+      <button type="button" class="wv-chip" id="wvQ">${ic("video")}<i id="wvQb">Auto</i> ▾</button>
+      <button type="button" class="wv-chip" data-wvq>${ic("swap")}Ganti</button><span class="wv-sep"></span>
+      <button type="button" class="wv-chip" id="wvS" hidden>${ic("server")}<i id="wvSb">S1</i></button><button type="button" class="wv-chip" data-wvs>Ganti Server ▾</button>
     </div>
     <div class="wv-bar" id="wvStrip">
-      <a class="wv-chip" href="${base}">${ic("tune")}Detail</a>
-      <button type="button" class="wv-chip" id="wvShare">${ic("send")}Bagikan</button>
+      <a class="wv-chip" href="${base}">${ic("info")}Detail</a>
+      <button type="button" class="wv-chip" id="wvShare">${ic("share")}Bagikan</button>
       ${m.episodes.map(e => `<a class="wv-ep-chip ${e === n ? "on" : ""}" href="${href(e)}">${e}</a>`).join("")}
     </div>
     <section class="cm" id="cm"></section>
@@ -3010,7 +3337,7 @@ async function dramaWatch(m, slug, n, { base, key, remember }) {
 }
 
 async function dramaView(slug, ep) {
-  view.innerHTML = page('<div class="state">Memuat drama…</div>');
+  view.innerHTML = spinner();
   const here = location.hash;
   let m;
   try { m = await api(`/api/drama?slug=${enc(slug)}`); }
@@ -3027,15 +3354,15 @@ async function dramaView(slug, ep) {
 
   if (!ep) {
     const facts = [kind, `${m.episodes.length} Episode`, ...(m.genres || []).slice(0, 2)].map(x => `<span>${esc(x)}</span>`).join("");
-    view.innerHTML = `<div class="dt" style="--cover:url('${esc(img(m.poster))}')">
-      <div class="dt-hero"><button type="button" class="dt-ic" id="dBack" aria-label="Kembali">${ic("arrow-l")}</button>${favBtn("dt-ic")}</div>
-      <div class="dt-head"><div class="dt-poster">${posterImg(m)}</div><div class="dt-id"><h1>${esc(m.title)}</h1><div class="dt-facts">${facts}</div></div></div>
-      <a class="btn lg dt-play" href="${base}/${last || 1}">${ic("play")}${last ? "Lanjut episode " + last : "Tonton sekarang"}</a>
-      <div class="dt-tabs" role="tablist"><button type="button" class="on" data-t="eps">Episode <em>${m.episodes.length}</em></button><button type="button" data-t="info">Ringkasan</button></div>
-      <div class="dt-pane" id="dtEps"><div class="ep-list">${m.episodes.map(n => `<a class="ep-row ${n === (last || 1) ? "on" : ""}" href="${base}/${n}"><div class="ep-th"><img loading="lazy" src="${esc(img(m.poster))}" alt="" onerror="this.remove()"><span class="ep-pl">${ic("play")}</span></div><div class="ep-tx"><strong>Episode ${n}</strong></div></a>`).join("")}</div></div>
+    view.innerHTML = `<div class="dt dt2" style="--cover:url('${esc(img(m.poster))}')">
+      ${dtTop()}
+      ${dtHead({ title: m.title, poster: posterImg(m), rating: m.rating, type: "Drama", syn: m.synopsis })}
+      <div class="dt-act"><a class="btn lg dt-play" href="${base}/${last || 1}">${ic("play")}${last ? "Lanjut episode " + last : "Tonton sekarang"}</a>${favBtn("dt-fav")}</div>
+      <div class="dt-tabs" role="tablist">${dtTab("eps", "play", "Episode", m.episodes.length, true)}${dtTab("info", "list", "Ringkasan")}</div>
+      <h3 class="dt-h">${m.episodes.length} episode</h3>
+      <div class="dt-pane" id="dtEps"><div class="ep-list">${m.episodes.map(n => chRow(`${base}/${n}`, `Episode ${n}`, "Drama Korea", false, m.poster ? img(m.poster) : "")).join("")}</div></div>
       <div class="dt-pane" id="dtInfo" hidden><p class="dt-syn">${esc(m.synopsis) || "Sinopsis belum tersedia."}</p></div>
     </div>`;
-    $("#dBack").onclick = () => history.length > 1 ? history.back() : (location.hash = "#/");
     $$(".dt-tabs button").forEach(b => b.onclick = () => {
       $$(".dt-tabs button").forEach(x => x.classList.toggle("on", x === b));
       $("#dtEps").hidden = b.dataset.t !== "eps"; $("#dtInfo").hidden = b.dataset.t !== "info";
@@ -3110,15 +3437,16 @@ async function route() {
     else if (a === "watch" && b && c) await watch(b, c);
     else if (a === "list" && b) await listView(b, c || "-", parseInt(d) || 1);
     else if (a === "search" && b) await listView("search", b, parseInt(c) || 1, `Hasil: ${esc(b)}`);
-    else if (a === "gacha") gachaView();
     else if (a === "jadwal") await scheduleView(b || WEEKDAYS[(new Date().getDay() + 6) % 7]);
-    else if (a === "favorit") favView();
+    else if (["favorit", "library"].includes(a)) libraryView();
     else if (a === "riwayat") historyView();
+    else if (a === "koleksi") collectionView(b);
     else if (a === "ranking") await rankingView();
     else if (a === "admin") await adminView();
     else if (a === "border") await shopView();
     else if (a === "profil") await profileView();
     else if (a === "setting") await settingsView();
+    else if (a === "statistik") await statsView();
     else if (a === "user" && b) await publicProfileView(b);
     else if (a === "komik") { location.replace(`#/list/komik/${!b || b === "all" ? "-" : enc(b)}/${parseInt(d) || 1}`); return; }
     else if (a === "kdetail" && b) await kdetailView(b);
@@ -3132,16 +3460,23 @@ async function route() {
   } catch (e) { pageFail(e); }
 }
 window.route = route;
+// semua halaman selain beranda wajib punya tombol kembali
+new MutationObserver(() => {
+  const h = location.hash;
+  if (!h || h === "#/" || view.querySelector('[data-back], .pf-back, [aria-label="Kembali"], .g-back, .state .spin')) return;
+  if (view.firstElementChild) view.insertAdjacentHTML("afterbegin", `<button type="button" class="dt-ic g-back" data-back aria-label="Kembali">${ic("arrow-l")}</button>`);
+}).observe(view, { childList: true });
 window.addEventListener("hashchange", route);
 route();
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 
 // mode ringan di APK: tanpa blur, animasi dijeda selagi scroll
-if (/; wv\)/.test(navigator.userAgent)) {
+{
   const root = document.documentElement; let t;
-  root.classList.add("lite");
+  if (/; wv\)/.test(navigator.userAgent)) root.classList.add("lite");
   addEventListener("scroll", () => {
+    if (!root.classList.contains("lite")) return;
     root.classList.add("scrolling"); clearTimeout(t);
     t = setTimeout(() => root.classList.remove("scrolling"), 150);
   }, { passive: true, capture: true });
@@ -3179,3 +3514,160 @@ addEventListener("hashchange", () => { mtShown = mtInfo.on && !(readProf().admin
 document.addEventListener("visibilitychange", () => { if (!document.hidden) checkMaintenance(); });
 setInterval(checkMaintenance, 30000);
 checkMaintenance();
+
+// ---------- statistik nonton & baca (disimpan di perangkat) ----------
+var STAT = "rena_stat";
+function readStat() { return { w: 0, r: 0, eps: [], chs: [], days: {}, ...store.get(STAT, {}) }; }
+let stTouch = Date.now(), stKey = "", stOn = 0;
+["pointerdown", "scroll", "keydown", "touchstart"].forEach(e => addEventListener(e, () => { stTouch = Date.now(); }, { passive: true, capture: true }));
+setInterval(() => {
+  const h = location.hash, read = h.startsWith("#/baca/"), watch = /^#\/(watch|movie|drama)\//.test(h);
+  if (document.hidden || !(read || watch)) return;
+  const v = view.querySelector("video");
+  // pemutar iframe tidak bisa dibaca statusnya, jadi dihitung selama halamannya terbuka
+  if (read ? Date.now() - stTouch > 90e3 : v ? v.paused : !view.querySelector("iframe")) return;
+  if (stKey !== h) { stKey = h; stOn = 0; }
+  stOn += 10;
+  const s = readStat(), d = new Date().toLocaleDateString("sv"), day = s.days[d] || [0, 0];
+  s[read ? "r" : "w"] += 10; day[read ? 1 : 0] += 10; s.days[d] = day;
+  const list = read ? s.chs : s.eps;
+  if (stOn >= (read ? 20 : 60) && !list.includes(h)) list.push(h);
+  store.set(STAT, s);
+}, 10e3);
+async function statsView() {
+  loading();
+  const p = readProf(), s = readStat();
+  let r = null; if (p.google) try { r = await api(`/api/profile?id=${enc(p.id)}`); } catch {}
+  if (!location.hash.startsWith("#/statistik")) return;
+  const min = sec => fmtMin(Math.floor(sec / 60));
+  const days = [6, 5, 4, 3, 2, 1, 0].map(n => { const d = new Date(Date.now() - n * 864e5), x = s.days[d.toLocaleDateString("sv")] || [0, 0]; return { l: d.toLocaleDateString("id-ID", { weekday: "short" }), w: x[0], r: x[1] }; });
+  const top = Math.max(60, ...days.map(d => d.w + d.r));
+  const tile = (label, val) => `<div><b>${val}</b><span>${label}</span></div>`;
+  const line = (label, val) => `<li><span>${label}</span><b>${val}</b></li>`;
+  let xpBox = `<p class="stx-note">Masuk dengan Google buat lihat EXP dan level.</p>`;
+  if (r) {
+    const xp = r.xp || 0, parts = [["Baca chapter", (r.reads || 0) * 40], ["Komentar", (r.comments || 0) * 40], ["Like diterima", (r.likes || 0) * 10]];
+    const rest = Math.max(0, xp - parts.reduce((a, x) => a + x[1], 0));
+    xpBox = `<div class="stx-grid">${tile("Total EXP", fmtN(xp))}${tile("Level sekarang", r.level || 1)}${tile("Level didapat", Math.max(0, (r.level || 1) - 1))}${tile("Peringkat", r.rank ? "#" + r.rank : "-")}</div>
+      ${r.prog ? `<div class="stx-bar"><i style="width:${r.prog.pct}%"></i></div><p class="stx-note">${fmtN(r.prog.to - xp)} EXP lagi ke level ${r.prog.level + 1}</p>` : ""}
+      <ul>${parts.map(x => line(x[0], fmtN(x[1]) + " EXP")).join("")}${line("Nonton, favorit &amp; bonus", fmtN(rest) + " EXP")}</ul>`;
+  }
+  view.innerHTML = page(`<div class="stx"><h2 class="t">Statistik</h2>
+    <div class="stx-grid">${tile("Episode ditonton", s.eps.length)}${tile("Chapter dibaca", Math.max(s.chs.length, r?.reads || 0))}${tile("Waktu nonton", min(s.w))}${tile("Waktu baca", min(s.r))}</div>
+    <h3>7 hari terakhir</h3><div class="stx-days">${days.map(d => `<div title="${Math.round((d.w + d.r) / 60)} menit"><span><i class="r" style="height:${d.r / top * 100}%"></i><i style="height:${d.w / top * 100}%"></i></span><small>${d.l}</small></div>`).join("")}</div>
+    <p class="stx-note">Putih: nonton. Merah muda: baca.</p>
+    <h3>EXP dan level</h3>${xpBox}
+    <h3>Lainnya</h3><ul>${line("Total waktu", min(s.w + s.r))}${line("Hari aktif", Object.keys(s.days).length)}${line("Judul di riwayat", readHist().length)}${line("Favorit", readFav().length)}${r ? line("Komentar", r.comments || 0) : ""}</ul>
+    <p class="stx-note">Episode, chapter, dan menit dicatat di perangkat ini mulai sekarang.</p></div>`);
+}
+function fmtMin(m) { return m < 60 ? `${m} mnt` : `${Math.floor(m / 60)} j ${m % 60} mnt`; }
+
+// ---------- kartu profil di beranda (pengganti logo di header) ----------
+let meXp = null, meXpAt = 0;
+async function paintMeCard() {
+  if (!document.body.classList.contains("is-home") || !view.firstElementChild) return;
+  let box = $("#meCard");
+  if (!box) { view.insertAdjacentHTML("afterbegin", `<div class="me-card" id="meCard"></div>`); box = $("#meCard"); meCardDraw(box); }
+  const p = readProf();
+  if (p.google && Date.now() - meXpAt > 30000) {
+    meXpAt = Date.now();
+    try { meXp = await api(`/api/profile?id=${enc(p.id)}`); const b = $("#meCard"); if (b) meCardDraw(b); } catch {}
+  }
+}
+function meCardDraw(box) {
+  const p = readProf(), u = p.google ? meXp : null, pr = u?.prog, xp = u?.xp || 0, unread = unreadCount();
+  box.innerHTML = `<a class="me-av" href="${p.google ? "#/profil" : "#/setting"}" aria-label="Profil">${p.google ? avatarHtml(p, "md") : `<span class="av md guest-av">${ic("user")}</span>`}</a>
+    <div class="me-id"><b>${p.google ? nameHtml(p) : "Tamu"}</b><div>${u ? `<span class="me-title">${esc(u.owner ? "Admin" : u.title)}</span><span class="me-lv">${ic("star")}Lvl. ${u.level}</span>` : `<span class="me-lv">${p.google ? "Memuat…" : "Masuk untuk dapat EXP"}</span>`}</div></div>
+    <button type="button" class="me-btn" data-me="topSearch" aria-label="Cari">${ic("search")}</button>
+    <button type="button" class="me-btn" data-me="bellBtn" aria-label="Informasi">${ic("bell")}${unread ? `<i>${unread > 9 ? "9+" : unread}</i>` : ""}</button>
+    <div class="me-exp"><span>EXP</span><div><i style="width:${pr?.pct || 0}%"></i></div><span>${pr ? `${fmtN(xp)} / ${fmtN(pr.to)}` : "0"}</span></div>`;
+}
+addEventListener("click", e => {
+  const b = e.target.closest("[data-me]");
+  if (b) { e.stopPropagation(); $("#" + b.dataset.me)?.click(); }
+}, true);
+new MutationObserver(paintMeCard).observe(view, { childList: true });
+paintMeCard();
+
+// XP menonton: lapor tiap 1 menit selama video berjalan (player iframe tidak bisa dicek jeda, jadi dihitung selama terbuka)
+setInterval(async () => {
+  if (document.hidden || !readProf().google || /^#\/(chat|dm|teman)/.test(location.hash)) return;
+  const v = $("#view video");
+  if (!(v ? !v.paused : $("#view iframe"))) return;
+  try { const r = await apiPost("/api/xp/watch", { uid: readProf().id }); if (r?.gained) toast(`+${r.gained} XP`); } catch {}
+}, 60e3);
+
+// ---------- tombol back di semua halaman (kecuali beranda) ----------
+{
+  const top = document.getElementById("top"), main = document.getElementById("view");
+  const btn = document.createElement("button");
+  btn.type = "button"; btn.className = "bell-btn gback"; btn.setAttribute("aria-label", "Kembali");
+  btn.innerHTML = '<svg class="ic"><use href="#i-arrow-l"/></svg>';
+  let steps = 0;
+  btn.onclick = () => { if (steps) history.back(); else location.hash = "#/"; };
+  const update = () => {
+    const home = ["", "#", "#/"].includes(location.hash);
+    // halaman yang sudah punya tombol back sendiri tidak perlu yang kedua
+    const own = main.querySelector('.g-back, .pf-back, .wb-back, [data-back], [aria-label^="Kembali"]');
+    btn.hidden = home || !!own;
+    const hiddenTop = getComputedStyle(top).display === "none";
+    btn.classList.toggle("float", hiddenTop);
+    const parent = hiddenTop ? document.body : top;
+    if (btn.parentNode !== parent) parent.prepend(btn);
+  };
+  addEventListener("hashchange", () => { steps++; update(); });
+  new MutationObserver(update).observe(main, { childList: true, subtree: true });
+  new MutationObserver(update).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+  update();
+}
+
+// ---------- ajakan install versi terbaru (diatur dari panel admin) ----------
+async function checkUpdate() {
+  try {
+    const u = (await (await fetch("/api/update", { cache: "no-store" })).json()).data;
+    let box = document.getElementById("upBox");
+    if (!u?.version || store.get("rn_ver", "") === u.version || store.get("rn_later", "") === u.version) return box?.remove();
+    // owner tetap bisa membuka panel admin walau update diwajibkan
+    if (box || location.hash.startsWith("#/admin")) return;
+    box = document.createElement("div"); box.id = "upBox";
+    box.innerHTML = `<div role="dialog" aria-modal="true"><h3>Versi ${esc(u.version)} tersedia</h3><p>${esc(u.note || "Update ke versi terbaru untuk lanjut menikmati Renanime.")}</p><a class="btn" href="${esc(u.link)}" target="_blank" rel="noopener">Install sekarang</a>${u.force ? "" : '<button type="button" class="btn ghost">Nanti</button>'}</div>`;
+    box.querySelector("a").onclick = () => { store.set("rn_ver", u.version); setTimeout(() => box.remove(), 100); };
+    const later = box.querySelector("button");
+    if (later) later.onclick = () => { store.set("rn_later", u.version); box.remove(); };
+    document.body.append(box);
+  } catch {}
+}
+checkUpdate();
+setInterval(checkUpdate, 5 * 60e3);
+
+// ---------- notifikasi anime baru ----------
+{
+  const can = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  const current = async () => (await navigator.serviceWorker.ready).pushManager.getSubscription();
+  async function toggle() {
+    const old = await current();
+    if (old) { await apiPost("/api/push/sub", { endpoint: old.endpoint, on: false }); await old.unsubscribe(); return false; }
+    if (await Notification.requestPermission() !== "granted") throw new Error("Izin notifikasi ditolak, aktifkan dari setelan browser");
+    const key = (await (await fetch("/api/push/key")).json()).data;
+    const bytes = Uint8Array.from(atob(key.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
+    const sub = await (await navigator.serviceWorker.ready).pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes });
+    await apiPost("/api/push/sub", { endpoint: sub.endpoint, on: true });
+    return true;
+  }
+  const main = document.getElementById("view");
+  const paint = async () => {
+    const hero = main.querySelector(".ps-hero");
+    if (!can || !hero || main.querySelector("#pushBtn")) return;
+    const b = document.createElement("button");
+    b.type = "button"; b.id = "pushBtn"; b.className = "btn ghost"; b.style.cssText = "width:100%;justify-content:center;margin:12px 0";
+    const label = on => { b.textContent = on ? "🔔 Notifikasi anime: AKTIF" : "🔕 Aktifkan notifikasi anime"; };
+    label(false); hero.after(b); label(!!await current());
+    b.onclick = async () => {
+      b.disabled = true;
+      try { const on = await toggle(); label(on); toast(on ? "Notifikasi anime aktif" : "Notifikasi dimatikan"); } catch (e) { toast(e.message); }
+      b.disabled = false;
+    };
+  };
+  new MutationObserver(paint).observe(main, { childList: true, subtree: true });
+  paint();
+}

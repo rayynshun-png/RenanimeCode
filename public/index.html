@@ -4,7 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>renanime - stream</title>
-<meta name="theme-color" content="#0d0b12">
+<meta name="theme-color" content="#000000">
+<script>try{if(localStorage.getItem("rena_lite"))document.documentElement.classList.add("ringan","lite")}catch(e){}</script>
+<script>try{if(localStorage.getItem("rena_theme")==="light"){document.documentElement.classList.add("light");document.querySelector('meta[name="theme-color"]').content="#ffffff"}}catch(e){}</script>
 <link rel="icon" href="/favicon.svg?v=9" type="image/svg+xml">
 <link rel="icon" href="/favicon-32.png?v=9" type="image/png" sizes="32x32">
 <link rel="icon" href="/favicon-16.png?v=9" type="image/png" sizes="16x16">
@@ -16,9 +18,11 @@
 <meta name="apple-mobile-web-app-title" content="Renanime">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/style.css">
-<link rel="stylesheet" href="/intro.css">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Anton&family=JetBrains+Mono:wght@500;700&family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css?v=nc10">
+<link rel="stylesheet" href="/intro.css?v=kaca1">
+<link rel="stylesheet" href="/led.css?v=fmt-wide-1">
+<link rel="stylesheet" href="/home.css?v=pc7">
 </head>
 <body>
 <div class="intro" id="intro" role="dialog" aria-modal="true" aria-label="Selamat datang di Renanime" hidden>
@@ -35,7 +39,7 @@
 </div>
 <script>document.getElementById("intro").hidden=false</script>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <symbol id="i-gear" viewBox="0 0 24 24"><g fill="currentColor"><rect x="10.4" y="1.8" width="3.2" height="4.4" rx="1" transform="rotate(0 12 12)"/><rect x="10.4" y="1.8" width="3.2" height="4.4" rx="1" transform="rotate(45 12 12)"/><rect x="10.4" y="1.8" width="3.2" height="4.4" rx="1" transform="rotate(90 12 12)"/><rect x="10.4" y="1.8" width="3.2" height="4.4" rx="1" transform="rotate(135 12 12)"/><rect x="10.4" y="1.8" width="3.2" height="4.4" rx="1" transform="rotate(180 12 12)"/><rect x="10.4" y="1.8" width="3.2" height="4.4" rx="1" transform="rotate(225 12 12)"/><rect x="10.4" y="1.8" width="3.2" height="4.4" rx="1" transform="rotate(270 12 12)"/><rect x="10.4" y="1.8" width="3.2" height="4.4" rx="1" transform="rotate(315 12 12)"/></g><circle cx="12" cy="12" r="5.6" fill="none" stroke="currentColor" stroke-width="3.2"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><path fill="currentColor" d="M18 16a3 3 0 0 0-2.2 1L8.9 13a3 3 0 0 0 0-2l6.9-4A3 3 0 1 0 15 5l.1 1-6.9 4a3 3 0 1 0 0 4l6.9 4-.1 1a3 3 0 1 0 3-3Z"/></symbol><symbol id="i-video" viewBox="0 0 24 24"><path fill="currentColor" d="M3 7a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v2.5L21 7v10l-5-2.5V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></symbol><symbol id="i-swap" viewBox="0 0 24 24"><path fill="currentColor" d="M7 4 2 8.500 7 13v-3h11V7H7Zm10 7v3H6v3h11v3l5-4.500Z"/></symbol><symbol id="i-server" viewBox="0 0 24 24"><path fill="currentColor" d="M4 3h16v5H4Zm0 6.500h16v5H4ZM4 16h16v5H4Z"/></symbol><symbol id="i-gear" viewBox="0 0 24 24"><g fill="currentColor"><rect x="10.4" y="1.8" width="3.2" height="4.4" rx="1" transform="rotate(0 12 12)"/><rect x="10.4" y="1.8" width="3.2" height="4.4" rx="1" transform="rotate(45 12 12)"/><rect x="10.4" y="1.8" width="3.2" height="4.4" rx="1" transform="rotate(90 12 12)"/><rect x="10.4" y="1.8" width="3.2" height="4.4" rx="1" transform="rotate(135 12 12)"/><rect x="10.4" y="1.8" width="3.2" height="4.4" rx="1" transform="rotate(180 12 12)"/><rect x="10.4" y="1.8" width="3.2" height="4.4" rx="1" transform="rotate(225 12 12)"/><rect x="10.4" y="1.8" width="3.2" height="4.4" rx="1" transform="rotate(270 12 12)"/><rect x="10.4" y="1.8" width="3.2" height="4.4" rx="1" transform="rotate(315 12 12)"/></g><circle cx="12" cy="12" r="5.6" fill="none" stroke="currentColor" stroke-width="3.2"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7" fill="currentColor" fill-opacity=".22" stroke="currentColor" stroke-width="2.4"/><path d="M6.6 9.2A3.8 3.8 0 0 1 9.6 6.3" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round"/><path d="M15 15l1.8 1.8" stroke="currentColor" stroke-width="2.2"/><path d="M17.2 17.2l3.8 3.8" stroke="currentColor" stroke-width="4.2" stroke-linecap="round"/></symbol>
   <symbol id="i-search2" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7" fill="currentColor" fill-opacity=".22" stroke="currentColor" stroke-width="2.4"/><path d="M6.6 9.2A3.8 3.8 0 0 1 9.6 6.3" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round"/><path d="M15 15l1.8 1.8" stroke="currentColor" stroke-width="2.2"/><path d="M17.2 17.2l3.8 3.8" stroke="currentColor" stroke-width="4.2" stroke-linecap="round"/></symbol>
   <symbol id="i-flame" viewBox="0 0 24 24"><path class="fo" style="fill:var(--fo,#8a8a8a)" d="M12.6 1.8c.5 3.2-.9 5-2.5 6.9C8.4 10.7 6 12.7 6 16.1 6 19.4 8.7 22.3 12 22.3s6-2.9 6-6.2c0-2.3-.9-4.1-2.2-5.7-.3 1.2-1 2.1-2 2.6.7-3.9-.2-8.2-1.2-11.2z"/><path class="fi" style="fill:var(--fi,#bbb)" d="M12 21.6c-1.9 0-3.3-1.5-3.3-3.4 0-1.8 1.2-2.8 2.1-3.9.5-.6.9-1.3 1-2.2 1.9 1.5 3.5 3.3 3.5 5.7 0 2-1.5 3.8-3.3 3.8z"/></symbol>
@@ -72,6 +76,15 @@
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs id="lgdefs"></defs>
   <defs>
+  <symbol id="i-tv" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" d="M4 7h16v13H4zM8 2.5 12 7l4-4.5"/><path d="M10 10.5v6l5-3z"/></symbol>
+  <symbol id="i-reel" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 3a2.3 2.3 0 1 1 0 4.6A2.3 2.3 0 0 1 12 5zM7.2 9.7a2.3 2.3 0 1 1 0 4.6 2.3 2.3 0 0 1 0-4.6zm9.6 0a2.3 2.3 0 1 1 0 4.6 2.3 2.3 0 0 1 0-4.6zM12 14.4a2.3 2.3 0 1 1 0 4.6 2.3 2.3 0 0 1 0-4.6z"/></symbol>
+  <symbol id="i-clap" viewBox="0 0 24 24"><path d="M3 11h18v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zM2.6 6.2 19.9 2l.9 3.8L3.500 10zM7 5.100l2 3 2.500-.6-2-3zm6-1.500 2 3 2.500-.6-2-3z" fill-rule="evenodd"/></symbol>
+  <symbol id="i-manga" viewBox="0 0 24 24"><path d="M11 6C8.500 4 5 3.700 2 4.500V19c3-.8 6.500-.5 9 1.500zm2 0c2.500-2 6-2.300 9-1.500V19c-3-.8-6.500-.5-9 1.500z"/></symbol>
+  <symbol id="i-crown" viewBox="0 0 24 24"><path d="M3 7l5 4 4-7 4 7 5-4-2 11H5zM5 19h14v2H5z"/></symbol>
+  <symbol id="i-n-home" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 10.5 12 3l9 7.500V20a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zM9 21v-7h6v7"/></symbol>
+  <symbol id="i-n-cal" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 5h16v16H4zM4 10h16M8 3v4M16 3v4"/></symbol>
+  <symbol id="i-n-lib" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 4v16M9 8v12M14 4v16M17 5l4 15"/></symbol>
+  <symbol id="i-n-user" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 12a4.500 4.500 0 1 0 0-9 4.500 4.500 0 0 0 0 9zM4 21c0-4 3.500-6 8-6s8 2 8 6"/></symbol>
   <symbol id="i-trophy" viewBox="0 0 24 24"><path d="M19 4h-2V3a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v1H5a2 2 0 0 0-2 2v1a5 5 0 0 0 4.2 4.9A5 5 0 0 0 11 15.9V18H9a1 1 0 0 0-1 1v2h8v-2a1 1 0 0 0-1-1h-2v-2.1a5 5 0 0 0 3.8-3.99A5 5 0 0 0 21 7V6a2 2 0 0 0-2-2zM5 7V6h2v4.8A3 3 0 0 1 5 7zm14 0a3 3 0 0 1-2 2.8V6h2v1z"/></symbol>
   <symbol id="i-user" viewBox="0 0 24 24"><path d="M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10zm0 2c-3.3 0-10 1.7-10 5v3h20v-3c0-3.3-6.7-5-10-5z"/></symbol>
   <symbol id="i-list" viewBox="0 0 24 24"><path d="M4 6h2v2H4zm4 0h12v2H8zm-4 5h2v2H4zm4 0h12v2H8zm-4 5h2v2H4zm4 0h12v2H8z"/></symbol>
@@ -125,17 +138,16 @@
   <div class="glass gnav"></div>
   <div class="glass ind" id="ind"></div>
   <div class="tabs">
-    <button type="button" class="tab" data-href="#/" aria-label="Beranda" data-i18n-aria="nav.home"><svg class="ic"><use href="#i-home"/></svg><span data-i18n="nav.home">Beranda</span></button>
-    <button type="button" class="tab" data-href="#/list/movie/-/1" aria-label="Format" data-i18n-aria="nav.format"><svg class="ic"><use href="#i-film"/></svg><span data-i18n="nav.format">Format</span></button>
-    <button type="button" class="tab" data-href="#/jadwal" aria-label="Jadwal" data-i18n-aria="nav.schedule"><svg class="ic"><use href="#i-calendar"/></svg><span data-i18n="nav.schedule">Jadwal</span></button>
-    <button type="button" class="tab" data-href="#/favorit" aria-label="Favorit" data-i18n-aria="nav.fav"><svg class="ic"><use href="#i-heart"/></svg><span data-i18n="nav.fav">Favorit</span></button>
-    <button type="button" class="tab" data-href="#/profil" aria-label="Profil"><svg class="ic"><use href="#i-user"/></svg><span>Profil</span></button>
+    <button type="button" class="tab" data-href="#/" aria-label="Beranda" data-i18n-aria="nav.home"><svg class="ic"><use href="#i-n-home"/></svg><span data-i18n="nav.home">Beranda</span></button>
+    <button type="button" class="tab" data-href="#/jadwal" aria-label="Jadwal" data-i18n-aria="nav.schedule"><svg class="ic"><use href="#i-n-cal"/></svg><span data-i18n="nav.schedule">Jadwal</span></button>
+    <button type="button" class="tab" data-href="#/library" aria-label="Library"><svg class="ic"><use href="#i-n-lib"/></svg><span>Library</span></button>
+    <button type="button" class="tab" data-href="#/profil" aria-label="Profil"><svg class="ic"><use href="#i-n-user"/></svg><span>Profil</span></button>
   </div>
 </div>
 <div id="toast" class="toast"></div>
-<script src="/fx.js"></script>
-<script src="/gacha.js"></script>
-<script src="/app.js"></script>
-<script src="/intro.js"></script>
+<script src="/fx.js?v=nop1"></script>
+<script src="/app.js?v=nc11"></script>
+<script src="/led.js?v=glass-frost-3"></script>
+<script src="/intro.js?v=pc3"></script>
 </body>
 </html>

@@ -213,7 +213,7 @@
   const kitsune = (id, c1, c2, c3, dark, fl1, fl2, extra = "") => ktails(id, c1, c2, c3, [105, 130, 155]) + kear(c1, dark, c3);
   // kitsune rank (Lv 25): telinga, tiga ekor tebal di kanan bawah, dan dua api rubah
   ART[5] = ktails("5", "#e8590c", "#ff9a3c", "#fff6e6", [100, 128, 156]) + kear("#ff8a1f", "#2b1200", "#fff1db");
-  ART[9] = kitsune(9, "#2f8fff", "#7a5cff", "#e9fbff", "#14246b", "#a35cff", "#e9fbff");
+  ART[9] = kitsune(9, "#2f8fff", "#5cadff", "#e9fbff", "#14246b", "#5cadff", "#e9fbff");
   ART[10] = kitsune(10, "#e08a00", "#ffc93c", "#fffbe8", "#5a3200", "#ffd166", "#fffbe8", `<svg class="orn halo" viewBox="0 0 44 14" aria-hidden="true"><ellipse cx="22" cy="7" rx="16" ry="4" fill="none" stroke="#ffe27a" stroke-width="2.4"/></svg>`);
   ART[11] = kitsune(11, "#c4121c", "#ff5a1f", "#ffe9c0", "#3a0508", "#ff7a1f", "#ffe27a");
   ART[12] = kitsune(12, "#4a86e8", "#a9ccff", "#ffffff", "#1c3a7a", "#8fe3ff", "#ffffff");
@@ -242,7 +242,7 @@
   const every = n => Array.from({ length: n }, (_, i) => i * 360 / n);
   const floats = (cls, n) => bits(`fl ${cls}`, n);
   const star = (s, c) => `<path transform="scale(${s})" d="M0-6L1.5-1.5 6 0 1.5 1.5 0 6-1.5 1.5-6 0-1.5-1.5z" fill="${c}"/>`;
-  ART[18] = sk("k18", `<path d="M62 3a15 15 0 1 0 22 18 12 12 0 0 1-22-18z" fill="#fff3c4"/>` + around([150, 172, 196, 216, 25, 48], 43, i => blos(0, 0, i % 2 ? .8 : 1.2, i * 40, i % 2 ? "#e4b5ff" : "#ff9fd0", "#fff3c4")) + spin(around(every(6), 46, () => star(.45, "#fff")))) + floats("petal", 5);
+  ART[18] = sk("k18", `<path d="M62 3a15 15 0 1 0 22 18 12 12 0 0 1-22-18z" fill="#fff3c4"/>` + around([150, 172, 196, 216, 25, 48], 43, i => blos(0, 0, i % 2 ? .8 : 1.2, i * 40, i % 2 ? "#ffb5d8" : "#ff9fd0", "#fff3c4")) + spin(around(every(6), 46, () => star(.45, "#fff")))) + floats("petal", 5);
   ART[19] = sk("k19", spin(around(every(10), 41, () => `<path d="M-7 2Q0-5 7 2Q0 0-7 2z" fill="#6fbf73"/>`)) + around([222, 246, 270, 294, 318], 42, i => blos(0, 0, [.9, 1.2, 1.7, 1.2, .9][i], i * 25, i % 2 ? "#ffc2d9" : "#ff6fa5", "#ffe46b")) + around([70, 90, 110], 42, i => blos(0, 0, i === 1 ? 1.2 : .8, i * 50, "#ff9fc4", "#ffe46b"))) + floats("petal", 6);
   const lantern = `<path d="M0-12v4" stroke="#ffd166" stroke-width="1"/><ellipse rx="7.5" ry="8" fill="#e01f26" stroke="#ffd166" stroke-width=".8"/><ellipse rx="3" ry="8" fill="none" stroke="#ffd166" stroke-width=".6"/><path d="M-4-8h8M-4 8h8" stroke="#ffd166" stroke-width="2"/><path d="M-2 9v6M0 9v7M2 9v6" stroke="#ffb02e" stroke-width=".8"/>`;
   const cloud = `<path d="M-10 3Q-13-3-6-3Q-5-9 1-7Q8-9 8-2Q14-1 10 3z" fill="#fff1c9" stroke="#d99a1e" stroke-width=".8"/>`;
@@ -254,11 +254,11 @@
   ART[22] = sk("k22", spin(around(every(9), 41, (i, a) => `<g transform="rotate(${a + 90})">${wave}</g>`))) + floats("bubble", 6);
   const coral = c => `<path d="M0 8V-8M0 1L-6-5V-10M0-2L6-7V-12M0 5L8 1" fill="none" stroke="${c}" stroke-width="2.8" stroke-linecap="round"/>`;
   const fish = c => `<path d="M-6 0Q0-6 6 0Q0 6-6 0z M5 0l5-4v8z" fill="${c}"/><circle cx="-3" cy="-1" r="1" fill="#062a40"/>`;
-  ART[23] = sk("k23", spin(around([0, 180], 45, (i, a) => `<g transform="rotate(${a + 90})">${fish(i ? "#ffd23f" : "#ff8a3d")}</g>`)) + around([125, 155], 42, i => coral(i ? "#ff5d8f" : "#ff8a5c")) + around([48], 42, () => coral("#b47bff")) + around([95], 43, () => star(1.3, "#ffb02e"))) + floats("bubble", 5);
-  ART[24] = sk("k24", spin(`<circle cx="50" cy="50" r="41" fill="none" stroke="#8b5cf6" stroke-width="7" stroke-dasharray="60 26" opacity=".55"/>`) + spin(`<circle cx="50" cy="50" r="44" fill="none" stroke="#22d3ee" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="34 18 2 18"/>`, "r") + around(every(7), 45, i => `<g class="tw" style="animation-delay:${-i * .37}s">${star(i % 2 ? .5 : .9, i % 3 ? "#fff" : "#ff9ff3")}</g>`));
+  ART[23] = sk("k23", spin(around([0, 180], 45, (i, a) => `<g transform="rotate(${a + 90})">${fish(i ? "#ffd23f" : "#ff8a3d")}</g>`)) + around([125, 155], 42, i => coral(i ? "#ff5d8f" : "#ff8a5c")) + around([48], 42, () => coral("#7bbdff")) + around([95], 43, () => star(1.3, "#ffb02e"))) + floats("bubble", 5);
+  ART[24] = sk("k24", spin(`<circle cx="50" cy="50" r="41" fill="none" stroke="#5ca9f6" stroke-width="7" stroke-dasharray="60 26" opacity=".55"/>`) + spin(`<circle cx="50" cy="50" r="44" fill="none" stroke="#22d3ee" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="34 18 2 18"/>`, "r") + around(every(7), 45, i => `<g class="tw" style="animation-delay:${-i * .37}s">${star(i % 2 ? .5 : .9, i % 3 ? "#fff" : "#ff9fcc")}</g>`));
   ART[25] = sk("k25", `<ellipse cx="50" cy="50" rx="49" ry="14" transform="rotate(-22 50 50)" fill="none" stroke="#ffc46b" stroke-width="2" stroke-dasharray="120 46" stroke-dashoffset="-6"/>` + spin(around([0], 45, () => `<circle r="6" fill="#ff7a59"/><ellipse rx="10" ry="2.6" fill="none" stroke="#ffe0a3" stroke-width="1.3" transform="rotate(-20)"/>`) + around([150], 45, () => `<circle r="3.6" fill="#6ee7ff"/>`)) + spin(around([250], 46, () => `<g transform="rotate(-20)"><path d="M8 0Q3-5-5-3.5V3.5Q3 5 8 0z" fill="#fff"/><circle cx="1" r="1.6" fill="#2f8fff"/><path d="M-5-3l-3-3v12l3-3z" fill="#ff4d6d"/><path d="M-6-1.5l-7 1.5 7 1.5z" fill="#ffd166"/></g>`), "r"));
   // ---- kitsune: cincin berputar ala sakura + topeng kitsune ----
-  [[5, "#ff8a1f", "#fff1db", "#c4281f"], [9, "#47c8ff", "#c79bff", "#5b2fd0"], [10, "#ffb02e", "#fff1b8", "#b8321f"], [11, "#ff4a1f", "#ffd166", "#a3101a"], [12, "#8fd0ff", "#ffffff", "#2f5fb8"]].forEach(([id, c1, c2, red]) => {
+  [[5, "#ff8a1f", "#fff1db", "#c4281f"], [9, "#47c8ff", "#9bcdff", "#2f7fd0"], [10, "#ffb02e", "#fff1b8", "#b8321f"], [11, "#ff4a1f", "#ffd166", "#a3101a"], [12, "#8fd0ff", "#ffffff", "#2f5fb8"]].forEach(([id, c1, c2, red]) => {
     const flame = `<path d="M0 5C-4 5-5 1-2-2C-1-4 0-5 0-8C3-5 5-2 5 1C5 4 3 5 0 5z" fill="${c1}"/><circle cy="2" r="1.8" fill="${c2}"/>`;
     ART[id] = sk("kk", spin(around(every(12), 42, (i, a) => i % 2 ? blos(0, 0, .7, a, c2, c1) : `<g transform="rotate(${a})">${flame}</g>`))) + kmask(red) + bits("petl", 5);
   });
@@ -269,16 +269,16 @@
   ringArt(26, "", 6, 43, i => { const c = ["#ff5d7a", "#ffb02e", "#4fc3f7"][i % 3]; return `<path d="M0 4v9" stroke="#fff" stroke-width="1.6"/><circle r="6" fill="${c}"/><path d="M0 0a1.5 1.5 0 0 1 3 0a3 3 0 0 1-6 0a4.5 4.5 0 0 1 9 0" fill="none" stroke="#fff" stroke-width="1.2"/>`; });
   ART[27] = sk("k2", circ(40, "#d99a55", 10) + spin(circ(40, "#ff8fc0", 7) + circ(40, "#fff", 1.8, "2 9") + circ(42, "#63d2ff", 1.8, "1 17")));
   ringArt(28, "", 10, 42, i => i % 2 ? blos(0, 0, .7, i * 30, "#fff", "#ffd84d") : `<path d="M0 7C-5 3-7-4 0-4S5 3 0 7z" fill="#ef3e56"/><path d="M-4-4L0-7 4-4 0-3z" fill="#3fae5a"/><path d="M-2 0h.1M2 0h.1M0 3h.1" stroke="#ffe27a" stroke-width="1.3" stroke-linecap="round"/>`);
-  ringArt(29, "", 9, 41, i => puff(["#ffb6d9", "#b9e4ff", "#e3c8ff"][i % 3]));
+  ringArt(29, "", 9, 41, i => puff(["#ffb6d9", "#b9e4ff", "#c8e3ff"][i % 3]));
   const balloon = c => `<ellipse cy="-4" rx="6" ry="7" fill="${c}"/><ellipse cy="-4" rx="2.4" ry="7" fill="#fff" opacity=".6"/><path d="M-4 1L-2 6M4 1L2 6" stroke="#fff" stroke-width=".7"/><rect x="-2.5" y="6" width="5" height="3.5" fill="#b9793a"/>`;
   ART[30] = sk("k2", around([150, 270, 30], 43, i => `<g class="sway">${balloon(["#ff6b6b", "#ffb02e", "#38b6ff"][i])}</g>`) + spin(around([90, 210, 330], 43, () => puff("#fff"))));
-  ART[31] = sk("k2", ["#ff5d5d", "#ffa53b", "#ffe14d", "#55d68b", "#4fb6ff", "#9b7bff"].map((c, i) => `<path d="M${5 + i * 2.2} 50a${45 - i * 2.2} ${45 - i * 2.2} 0 0 1 ${90 - i * 4.4} 0" fill="none" stroke="${c}" stroke-width="2.2"/>`).join("") + around([180, 0], 40, () => puff("#fff")));
+  ART[31] = sk("k2", ["#ff5d5d", "#ffa53b", "#ffe14d", "#55d68b", "#4fb6ff", "#7bbdff"].map((c, i) => `<path d="M${5 + i * 2.2} 50a${45 - i * 2.2} ${45 - i * 2.2} 0 0 1 ${90 - i * 4.4} 0" fill="none" stroke="${c}" stroke-width="2.2"/>`).join("") + around([180, 0], 40, () => puff("#fff")));
   ringArt(32, circ(43, "#fff", 1, "1 6"), 3, 43, (i, a) => `<g transform="rotate(${a + 90})"><path d="M9 0L-7-6-3 0-7 6z" fill="#fff"/><path d="M9 0L-3 0-5 3z" fill="#9ec9f5"/></g>`);
   ringArt(33, circ(39, "#ffd23f", 3), 12, 45, (i, a) => `<path transform="rotate(${a})" d="M-2-3L8 0-2 3z" fill="${i % 2 ? "#ffa53b" : "#ffd23f"}"/>`);
   // ---- tambahan china (34-35), laut (36-37), luar angkasa (38-39) ----
   ringArt(34, circ(39, "#ffd166", 1.5), 7, 43, (i, a) => `<g transform="rotate(${a})"><path d="M0 6L-9-4Q0-12 9-4z" fill="#d81f2a" stroke="#ffd166" stroke-width=".9"/><path d="M0 6L-4-7M0 6V-8M0 6L4-7" stroke="#ffd166" stroke-width=".6"/></g>`);
   ringArt(35, circ(40, "#a3101a", 1.5), 10, 43, (i, a) => i % 2 ? star(.8, "#ffd166") : `<g transform="rotate(${a})"><rect x="-2.6" y="-6" width="5.2" height="12" rx="1" fill="#e01f26"/><path d="M-2.6-4h5.2M-2.6 4h5.2" stroke="#ffd166" stroke-width="1.4"/><path d="M0-6q3-2 1-5" fill="none" stroke="#fff1c9" stroke-width=".8"/></g>`);
-  ringArt(36, "", 6, 43, i => `<g class="tw" style="animation-delay:${-i * .4}s"><path d="M-7 0C-7-10 7-10 7 0z" fill="${i % 2 ? "#c9a6ff" : "#8fe9ff"}"/><path d="M-4 0q-2 4 0 8M0 0q2 4 0 9M4 0q-2 4 0 8" fill="none" stroke="#e8fbff" stroke-width="1"/></g>`);
+  ringArt(36, "", 6, 43, i => `<g class="tw" style="animation-delay:${-i * .4}s"><path d="M-7 0C-7-10 7-10 7 0z" fill="${i % 2 ? "#a6d2ff" : "#8fe9ff"}"/><path d="M-4 0q-2 4 0 8M0 0q2 4 0 9M4 0q-2 4 0 8" fill="none" stroke="#e8fbff" stroke-width="1"/></g>`);
   ringArt(37, circ(41, "#4fd1c5", 1.2, "1 5"), 8, 43, (i, a) => i % 2 ? `<circle r="3.4" fill="#fff5fa" stroke="#d9a8c0" stroke-width=".7"/><circle cx="-1" cy="-1" r="1" fill="#fff"/>` : `<g transform="rotate(${a + 90})"><path d="M0 5L-8-2Q-6-8 0-7Q6-8 8-2z" fill="#ffb4a2" stroke="#d9705a" stroke-width=".7"/><path d="M0 5L-4-6M0 5V-7M0 5L4-6" stroke="#d9705a" stroke-width=".6"/></g>`);
   ringArt(38, circ(43, "#8ab4ff", .9, "2 6"), 3, 43, i => i === 0 ? `<circle r="8" fill="#eef2ff"/><ellipse cx="1" rx="5.2" ry="4.4" fill="#1b2450"/><path d="M-1-2q3-1 4 1" fill="none" stroke="#8ff0ff" stroke-width="1"/>` : star(.9, i === 1 ? "#ffe46b" : "#fff"));
   ringArt(39, "", 3, 43, (i, a) => `<g transform="rotate(${a + 90})"><path d="M2-3.5Q-14-2-24 6Q-12 3 2 3.5z" fill="#ff9a3c" opacity=".75"/><circle cx="3" r="4.2" fill="#ffe9a8"/></g>`);

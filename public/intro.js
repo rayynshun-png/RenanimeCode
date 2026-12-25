@@ -1,4 +1,4 @@
-// animasi pembuka + pilihan masuk (Google / tamu), sekali per sesi
+// animasi pembuka lalu langsung ke beranda
 (() => {
   const el = document.getElementById("intro");
   if (!el || el.hidden) return;
@@ -16,13 +16,10 @@
     el.classList.add("bye");
     setTimeout(() => el.remove(), 400);
   };
+  // habis animasi langsung ke beranda; tunggu data sebentar kalau belum siap
   const next = () => {
     clearTimeout(timer); el.onclick = null;
-    let seen; try { seen = sessionStorage.getItem("rena_masuk"); } catch {}
-    if (seen || readProf().google) return finish();
-    el.classList.add("pick");
-    mountGoogleBtn(el.querySelector("#introG"), finish);
-    el.querySelector("#introGuest").onclick = finish;
+    Promise.race([window.homeReady, new Promise(r => setTimeout(r, 8000))]).then(finish);
   };
   timer = setTimeout(next, calm ? 600 : 3600);
   el.onclick = next; // ketuk untuk melewati
