@@ -1,19 +1,15 @@
 /*
-Penggabung semua sumber komik: Kiryuu, Komiku, Shinigami, Voratoon.
+Penggabung semua sumber komik: Kiryuu dan Komiku.
 Slug komik diberi awalan sumber: "<sumber>~<slug>" (mis. "kiryuu~solo-leveling"), supaya detail & chapter tahu ke sumber mana harus pergi.
 Satu sumber gagal tidak menggagalkan yang lain; sumber yang baru gagal dilewati sebentar (hemat proxy).
-Env KOMIK_SOURCES="kiryuu,komiku,shinigami,voratoon" untuk memilih sumber aktif.
+Env KOMIK_SOURCES="kiryuu,komiku" untuk memilih sumber aktif.
 */
 import * as ky from "./kiryuu.js";
 import * as km from "./komiku.js";
-import * as sg from "./shinigami.js";
-import * as vr from "./voratoon.js";
 
 const SOURCES = {
   kiryuu: { list: (p, t) => ky.latest(p, t), search: q => ky.search(q), detail: s => ky.detail(s), chapter: (c, m) => ky.chapter(c, m), debug: p => ky.debug(p) },
   komiku: { list: (p, t) => km.latest(p, t), search: q => km.search(q), detail: s => km.detail(s), chapter: c => km.chapter(c), debug: p => km.debug(p) },
-  shinigami: { list: (p, t) => sg.komikList(p, t), search: q => sg.komikSearch(q), detail: s => sg.komikDetail(s), chapter: c => sg.komikChapter(c), debug: p => sg.raw(p || "/manga/list", { page: 1, page_size: 2 }) },
-  voratoon: { list: (p, t) => vr.latest(p, t), search: q => vr.search(q), detail: s => vr.detail(s), chapter: c => vr.chapter(c), debug: p => vr.debug(p) }
 };
 const enabled = () => (process.env.KOMIK_SOURCES || Object.keys(SOURCES).join(",")).split(",").map(s => s.trim()).filter(s => SOURCES[s]);
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, r) => setTimeout(() => r(new Error("timeout")), ms))]);
