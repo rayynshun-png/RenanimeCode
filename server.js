@@ -1,7 +1,10 @@
+import os from "node:os";
 import express from "express";
 import path from "node:path";
 import fs from "node:fs";
 import crypto from "node:crypto";
+import { guard } from "./guard.js";
+import { setupPush } from "./push.js";
 import { fileURLToPath } from "node:url";
 import { Readable } from "node:stream";
 import * as al from "./scrape/scrape-animelovers.js";
@@ -9,17 +12,16 @@ import { proxyCount, netFetch } from "./scrape/net.js";
 import * as tk from "./scrape/tokusatsu.js";
 import * as zt from "./scrape/zonatoku.js";
 import * as kk from "./scrape/komik.js";
-import * as sg from "./scrape/shinigami.js";
 import * as st from "./scrape/stickers.js";
 import * as pp from "./scrape/piupiu.js";
 import * as dk from "./scrape/drakor.js";
 import { findAnime } from "./scrape/tracemoe.js";
-import * as od from "./scrape/otakudesu.js";
 import { searchYoutubeList } from "./scrape/youtube.js";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 const PORT = process.env.PORT || 3000;
+app.use(guard); // anti banjir request & scraper (lihat guard.js)
 app.use(express.static(path.join(root, "public")));
 app.use("/api/admin/db/restore", express.json({ limit: "60mb" })); // restore DB butuh body besar
 app.use(express.json({ limit: "80kb" }));
@@ -349,24 +351,9 @@ app.get("/api/provider/piupiu/:op", wrap(req => {
   return cached(`piu:${req.params.op}:${JSON.stringify(req.query)}`, 2 * 60e3, () => fn(req.query));
 }));
 
-// ---------- provider tambahan: Otakudesu (upcoming + katalog) ----------
+// ---------- upcoming ----------
 const otakuSlug = x => `otaku-${x.slug}`;
-const normOtaku = x => {
-  const g = x.genres;
-  return {
-    id: String(x.id ?? x.slug), slug: otakuSlug(x), title: x.title || "Tanpa judul",
-    poster: x.poster || "", banner: x.cover || x.poster || "",
-    type: x.type || "TV", label: labelFor(x.type || ""),
-    status: x.status === "upcoming" ? "Upcoming" : (x.statusName || x.status || ""),
-    rating: x.score != null ? String(x.score) : "", year: x.year ? String(x.year) : (x.start ? x.start.slice(0, 4) : ""),
-    start: x.start || "", synopsis: x.synopsis || "",
-    genres: normGenres(Array.isArray(g) ? g : typeof g === "string" ? g.split(/\s*,\s*/).filter(Boolean) : []),
-    studio: "", airingDay: x.dayName || "", latestEp: x.latestEpisode != null ? String(x.latestEpisode) : "",
-    provider: "otakudesu"
-  };
-};
-const absUrl = u => !u ? "" : /^https?:\/\//.test(u) ? u : u.startsWith("//") ? `https:${u}` : `https://otakudesuku.com${u.startsWith("/") ? "" : "/"}${u}`;
-// Cadangan: AniList (anime yang belum rilis) bila Otakudesu kosong/diblokir.
+// Upcoming: anime yang belum rilis dari AniList.
 const ALQ = "query($p:Int){Page(page:$p,perPage:24){media(type:ANIME,status:NOT_YET_RELEASED,sort:POPULARITY_DESC,isAdult:false){id title{romaji english} coverImage{extraLarge large} bannerImage startDate{year month day} genres description(asHtml:false) format studios(isMain:true){nodes{name}}}}}";
 const normUpc = m => {
   const d = m.startDate || {}, pad = n => String(n).padStart(2, "0");
@@ -376,41 +363,13 @@ const normUpc = m => {
     type: m.format || "TV", label: labelFor(m.format || ""), status: "Upcoming", rating: "",
     year: d.year ? String(d.year) : "", start: d.year && d.month ? `${d.year}-${pad(d.month)}-${pad(d.day || 1)}` : "",
     synopsis: cleanText(m.description), genres: normGenres(m.genres || []), studio: m.studios?.nodes?.[0]?.name || "",
-    airingDay: "", latestEp: "", provider: "otakudesu"
+    airingDay: "", latestEp: "", provider: "anilist"
   };
 };
 const upcomingFallback = async (page = 1) => {
   const j = await jsonFetch("https://graphql.anilist.co", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ query: ALQ, variables: { p: page } }) });
   return (j.data?.Page?.media || []).map(normUpc);
 };
-const otakuUpcoming = async (page = 1) => {
-  try {
-    if (page === 1) {
-      const list = (await od.upcoming()).map(x => normOtaku({ ...x, poster: absUrl(x.poster), cover: absUrl(x.cover) })).filter(x => x.poster);
-      if (list.length) return list;
-      console.warn("Otakudesu upcoming kosong, pakai AniList");
-    }
-  } catch (e) { console.warn("Otakudesu upcoming gagal, pakai AniList:", e.message); }
-  return upcomingFallback(page);
-};
-const otakuDetail = async slug => {
-  const d = await od.detail(slug);
-  const eps = (d.episodesList || []).map(e => ({ episode: String(e.episodeNumber ?? ""), title: e.title || "", streams: [], providerEpisodeId: String(e.id ?? ""), watchUrl: e.watchUrl })).sort(byNumber);
-  return { series: normOtaku(d), episodes: eps };
-};
-const OD_OPS = {
-  catalogue: () => od.catalogue(), home: () => od.home(), ongoing: () => od.ongoing(), complete: () => od.complete(),
-  movies: () => od.movies(), upcoming: () => od.upcoming(), top: () => od.top(), all: () => od.listAll(),
-  search: q => od.search(q.q), schedule: q => od.schedule(q.day), genres: () => od.genres(), genre: q => od.genre(q.name),
-  season: q => od.season(q.year, q.name), detail: q => od.detail(q.id), episodes: q => od.episodes(q.id),
-  episode: q => od.episode(q.url), stream: q => od.stream(q.url), sitemap: () => od.sitemap()
-};
-app.get("/api/provider/otakudesu/:op", wrap(req => {
-  const fn = OD_OPS[req.params.op];
-  if (!fn) throw new Error(`Operasi Otakudesu tidak dikenal: ${req.params.op}`);
-  return cached(`od:${req.params.op}:${JSON.stringify(req.query)}`, 2 * 60e3, () => fn(req.query));
-}));
-
 // ---------- IDLIX catalog metadata (Movie section; no stream extraction) ----------
 const IDLIX_BASE = "https://api.idlixku.com/api";
 const IDLIX_ORIGIN = "https://z2.idlixku.com";
@@ -842,13 +801,6 @@ app.get("/api/komik/chapter", wrap(req => cached(`komik:ch:${req.query.manga}:${
 app.get("/api/komik/raw", wrap(req => kk.debug(String(req.query.p || ""))));
 // Cek tiap sumber komik: jumlah item halaman 1 atau pesan error (untuk melihat sumber mana yang jalan)
 app.get("/api/komik/status", wrap(() => kk.status()));
-// Shinigami: baru pencarian/daftar (detail & chapter belum diketahui, cek bentuk asli lewat /api/shinigami/raw)
-app.get("/api/shinigami/search", wrap(req => {
-  const q = String(req.query.q || "").trim(), page = Math.max(1, parseInt(req.query.page) || 1);
-  return cached(`sg:${q}:${page}`, 3 * 60e3, () => q ? sg.search(q) : sg.list(page));
-}));
-app.get("/api/shinigami/raw", wrap(req => { const { p, ...query } = req.query; return sg.raw(String(p || "/manga/list"), query); }));
-
 // ---------- API ----------
 
 // Karakter populer: Jikan v4 dulu, bila gagal pakai AniList GraphQL (keduanya gratis, tanpa API key). Cache 6 jam.
@@ -896,7 +848,7 @@ app.get("/api/home", wrap(() => cached("home", 3 * 60e3, async () => {
     nanime("/anime/popular/donghua", { page: 1, limit: 24 }),
     withTimeout(tokuMany(4), 30000),
     withTimeout(pp.home(), 20000),
-    withTimeout(otakuUpcoming(), 20000)
+    withTimeout(upcomingFallback(), 20000)
   ]);
   const piuAll = piuHome.status === "fulfilled" ? piuUnique([...(piuHome.value.latest || []), ...(piuHome.value.customLists || [])].flatMap(x => x?.posters || []).map(normPiu)) : [];
   const piuOngoing = piuAll.filter(x => /ongoing/i.test(x.status));
@@ -974,7 +926,7 @@ app.get("/api/list", wrap(req => {
     if (kind === "toku") return (await (value && value !== "-" ? tokuList(String(value), page) : tokuAllPage(page))).filter(hasPoster);
     try {
       if (kind === "animemovie") return page === 1 ? (await animeMovieList()).filter(hasPoster) : [];
-      if (kind === "upcoming") return (await otakuUpcoming(page)).filter(hasPoster);
+      if (kind === "upcoming") return (await upcomingFallback(page)).filter(hasPoster);
       if (kind === "movie") {
         return (await idlixMovieList("popularity", page).then(resolveMovies)).filter(hasPoster);
       }
@@ -1098,7 +1050,6 @@ app.get("/api/detail", wrap(req => {
   return cached(`detail:${key}`, 3 * 60e3, async () => {
     if (key.startsWith("nanime-")) return nanimeDetail(key.slice(7));
     if (key.startsWith("piupiu-")) return piuDetail(key.slice(7));
-    if (key.startsWith("otaku-")) return otakuDetail(key.slice(6));
     if (key.startsWith("upc-")) {
       const id = Number(key.slice(4));
       const j = await jsonFetch("https://graphql.anilist.co", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ query: ALQ.replace("Page(page:$p,perPage:24){media(", "Page(page:1,perPage:1){media(id:" + id + ",").replace("($p:Int)", "").replace("status:NOT_YET_RELEASED,", ""), variables: {} }) });
@@ -1371,8 +1322,18 @@ function logAdmin(by, action, detail = "") {
 }
 // bersihkan status owner/admin lama: hanya akun dengan OWNER_EMAIL yang boleh
 for (const u of Object.values(db.users)) if (!u.boss) { u.admin = false; u.owner = false; u.root = false; }
-const numOf = id => { let h = 7; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) % 90000000; return 10000000 + h; };
-const pubUser = u => u ? { id: u.id, num: numOf(u.id), name: u.name, handle: u.handle || "", bio: u.bio || "", avatar: u.avatar || "", joined: u.joined, google: !!u.google, verified: !!u.verified || isOwner(u), owner: isOwner(u), lv: u.google ? levelOf(stats().get(u.id)?.xp || 0) : 1, fx: Number.isInteger(u.fx) ? u.fx : -1, bd: Number.isInteger(u.bd) ? u.bd : -1, banned: !!u.banned } : { id: "", num: 0, name: "Pengguna", handle: "", bio: "", avatar: "", joined: 0, google: false, verified: false, owner: false, lv: 1, fx: -1, bd: -1, banned: false };
+// ID urut: akun Google pertama = 1, berikutnya 2, dst. Nomor akun yang dihapus tidak dipakai ulang.
+const numOf = id => {
+  const u = db.users[id];
+  if (!u?.google) return 0;
+  if (!u.num) {
+    Object.values(db.users).filter(x => x.google && !x.num).sort((a, b) => (a.joined || 0) - (b.joined || 0))
+      .forEach(x => { x.num = db.seq = (db.seq || 0) + 1; });
+    saveDb();
+  }
+  return u.num;
+};
+const pubUser = u => u ? { cfx: u.cfx || 0, id: u.id, num: numOf(u.id), name: u.name, handle: u.handle || "", bio: u.bio || "", avatar: u.avatar || "", joined: u.joined, google: !!u.google, verified: !!u.verified || isOwner(u), owner: isOwner(u), lv: u.google ? levelOf(stats().get(u.id)?.xp || 0) : 1, fx: Number.isInteger(u.fx) ? u.fx : -1, bd: Number.isInteger(u.bd) ? u.bd : -1, banned: !!u.banned } : { id: "", num: 0, name: "Pengguna", handle: "", bio: "", avatar: "", joined: 0, google: false, verified: false, owner: false, lv: 1, fx: -1, bd: -1, banned: false };
 
 // ---- kepemilikan akun: akun Google wajib token sesi, akun tamu memakai kunci rahasia perangkat ----
 const sha = v => crypto.createHash("sha256").update(String(v)).digest("hex");
@@ -1410,7 +1371,7 @@ function stats() {
   // hanya akun Google yang masuk peringkat; baca chapter komik = +40 XP (sekali per chapter)
   const rows = Object.values(db.users).filter(u => u.google).map(u => {
     const comments = cm.get(u.id) || 0, reads = u.reads || 0;
-    const xp = Math.max(0, (u.bonusXp || 0) + reads * 40 + comments * 40 + (lk.get(u.id) || 0) * 10 + (u.hist || []).filter(h => !String(h.slug).startsWith("komik-")).length * 30 + (u.favs?.length || 0) * 10);
+    const xp = Math.max(0, (u.bonusXp || 0) + reads * 40 - (u.reads20 || 0) * 20 + (u.watchXp || 0) + comments * 40 + (lk.get(u.id) || 0) * 10 + (u.hist || []).filter(h => !String(h.slug).startsWith("komik-")).length * 30 + (u.favs?.length || 0) * 10);
     return { id: u.id, comments, reads, xp };
   }).sort((a, b) => b.xp - a.xp || a.id.localeCompare(b.id));
   const map = new Map(); let k = 0; rows.forEach(r => map.set(r.id, { ...r, rank: db.users[r.id].banned ? 0 : ++k }));
@@ -1421,6 +1382,7 @@ function stats() {
 const xpAt = lv => { const n = Math.max(0, lv - 1); return 40 * n + Math.floor(n * n / 4); }; // XP minimum untuk mencapai level lv
 const levelOf = xp => { xp = Math.max(0, Number(xp) || 0); let lv = Math.max(1, 1 + Math.floor(Math.sqrt(6400 + 4 * xp) - 80)); while (xpAt(lv + 1) <= xp) lv++; while (lv > 1 && xpAt(lv) > xp) lv--; return lv; };
 const progOfXp = xp => { const lv = levelOf(xp), a = xpAt(lv), b = xpAt(lv + 1); return { level: lv, from: a, to: b, pct: Math.max(0, Math.min(100, Math.round((xp - a) / (b - a) * 100))) }; };
+const CARDFX = { 101: { name: "Kitsune Sakura", price: 800 }, 102: { name: "Kitsunebi Biru", price: 1000 }, 103: { name: "Kitsune Kogane", price: 1500 }, 104: { name: "Kitsune Yoru", price: 1200 }, 105: { name: "Sakura Gugur", price: 800 }, 106: { name: "Santa Salju", price: 0, event: "natal" }, 107: { name: "Pohon Natal", price: 0, event: "natal" }, 108: { name: "Kristal Es", price: 0, event: "natal" }, 109: { name: "Lonceng Emas", price: 0, event: "natal" }, 110: { name: "Sakura Ranting", price: 800 }, 111: { name: "Sakura Malam", price: 800 }, 112: { name: "Sakura Torii", price: 800 }, 113: { name: "Kipas Hanami", price: 800 }, 114: { name: "Lampion Imlek", price: 1000 }, 115: { name: "Naga Giok", price: 1000 }, 116: { name: "Koin Hoki", price: 1000 }, 117: { name: "Petasan Merah", price: 1000 }, 118: { name: "Kembang Api 2027", price: 1200 }, 119: { name: "Pesta Konfeti", price: 1200 }, 120: { name: "Emas 2027", price: 1200 }, 121: { name: "Tengah Malam", price: 1200 } }; // efek kartu nama
 const PREMIUM = { 9: { name: "Kitsune Neon", price: 500 }, 10: { name: "Kitsune Emas", price: 500 }, 11: { name: "Kitsune Api", price: 500 }, 12: { name: "Kitsune Bulan", price: 500 }, 13: { name: "Sakura Hanami", price: 400 }, 14: { name: "Sakura Fubuki", price: 400 }, 15: { name: "Sakura Ranting", price: 400 }, 16: { name: "Natal Santa", price: 0, event: "natal" }, 17: { name: "Natal Rusa", price: 0, event: "natal" }, 18: { name: "Sakura Yozakura", price: 450 }, 19: { name: "Sakura Mankai", price: 450 }, 20: { name: "Lampion Imlek", price: 450 }, 21: { name: "Naga Giok", price: 450 }, 22: { name: "Ombak Samudra", price: 450 }, 23: { name: "Terumbu Karang", price: 450 }, 24: { name: "Galaksi Nebula", price: 450 }, 25: { name: "Orbit Planet", price: 450 }, 26: { name: "Lolipop", price: 450 }, 27: { name: "Donat", price: 450 }, 28: { name: "Stroberi Susu", price: 450 }, 29: { name: "Permen Kapas", price: 450 }, 30: { name: "Balon Udara", price: 450 }, 31: { name: "Pelangi", price: 450 }, 32: { name: "Pesawat Kertas", price: 450 }, 33: { name: "Matahari Pagi", price: 450 }, 34: { name: "Kipas Merah", price: 450 }, 35: { name: "Petasan Imlek", price: 450 }, 36: { name: "Ubur-ubur", price: 450 }, 37: { name: "Mutiara Laut", price: 450 }, 38: { name: "Astronot", price: 450 }, 39: { name: "Komet", price: 450 } };
 // event musiman: border event gratis diklaim selama periode berlangsung (WIB), tetap milik pemain setelahnya
 const EVENTS = { natal: { name: "Event Natal", from: "12-01", to: "01-07", endText: "7 Januari" } };
@@ -1459,6 +1421,13 @@ app.post("/api/profile", send(req => {
     else if (f > 0 && !isOwner(old) && lvl < BORDER_MIN[f]) throw bad("Border ini belum terbuka di levelmu", 403);
     bd = f < 0 ? undefined : f;
   }
+  let cfx = old.cfx;
+  if (b.cfx !== undefined) {
+    const f = Math.trunc(Number(b.cfx));
+    if (f !== 0 && !CARDFX[f]) throw bad("Efek kartu tidak valid");
+    if (f && !isOwner(old) && !(old.owned || []).includes(f)) throw bad("Efek kartu ini belum kamu beli", 403);
+    cfx = f || undefined;
+  }
   const histPublic = b.histPublic !== undefined ? !!b.histPublic : old.histPublic;
   let handle = old.handle || handleOf(name, id);
   if (b.handle !== undefined && b.handle !== null && String(b.handle).trim() !== "") {
@@ -1470,9 +1439,18 @@ app.post("/api/profile", send(req => {
       handle = h;
     }
   }
-  db.users[id] = { ...old, fx, bd, histPublic, id, name, bio, avatar, handle, keyHash: old.keyHash || (k.length >= 16 ? sha(k) : undefined), joined: old.joined || Date.now(), updated: Date.now() };
+  db.users[id] = { ...old, fx, bd, cfx, histPublic, id, name, bio, avatar, handle, keyHash: old.keyHash || (k.length >= 16 ? sha(k) : undefined), joined: old.joined || Date.now(), updated: Date.now() };
   statCache.at = 0; saveDb();
   return pubUser(db.users[id]);
+}));
+
+app.post("/api/profile/banner", send(req => {
+  const b = req.body || {}, id = String(b.id || ""), banner = String(b.banner || "");
+  needGoogle(id, "memasang banner"); owner(id, b);
+  throttle(`bnr:${id}`, 2000);
+  if (banner && (banner.length > 60000 || !AV_RE.test(banner))) throw bad("Banner tidak valid atau terlalu besar");
+  db.users[id].banner = banner || undefined; saveDb();
+  return { banner };
 }));
 
 // daftar favorit & riwayat untuk ditampilkan di profil publik
@@ -1492,7 +1470,7 @@ app.get("/api/profile", send(req => {
   const u = db.users[id];
   if (!u) throw bad("Profil tidak ditemukan", 404);
   const st = stats().get(id) || { comments: 0, xp: 0, rank: 0 }, level = levelOf(st.xp);
-  return { ...pubUser(u), comments: st.comments, reads: st.reads || 0, xp: st.xp, ...(u.google ? { prog: progOfXp(st.xp) } : {}), level, title: titleOf(level), rank: st.rank, top: st.xp > 0 && st.rank <= 3 ? st.rank : 0, favs: u.favs || [], hist: u.histPublic ? (u.hist || []) : [], histPublic: !!u.histPublic, tier: tierOf(level), recent: db.comments.filter(c => c.uid === id).sort((a, b) => b.at - a.at).slice(0, 30).map(c => ({ id: c.id, text: c.text, at: c.at, likes: c.likes.length, key: c.key })), likes: db.comments.reduce((n, c) => n + (c.uid === id ? c.likes.length : 0), 0) };
+  return { ...pubUser(u), banner: u.banner || "", comments: st.comments, reads: st.reads || 0, xp: st.xp, ...(u.google ? { prog: progOfXp(st.xp) } : {}), level, title: titleOf(level), rank: st.rank, top: st.xp > 0 && st.rank <= 3 ? st.rank : 0, favs: u.favs || [], hist: u.histPublic ? (u.hist || []) : [], histPublic: !!u.histPublic, tier: tierOf(level), recent: db.comments.filter(c => c.uid === id).sort((a, b) => b.at - a.at).slice(0, 30).map(c => ({ id: c.id, text: c.text, at: c.at, likes: c.likes.length, key: c.key })), likes: db.comments.reduce((n, c) => n + (c.uid === id ? c.likes.length : 0), 0) };
 }));
 
 // ---- stiker (cari, lihat isi pack, unduh ZIP) ----
@@ -1866,14 +1844,16 @@ app.post("/api/social/:act", send(req => {
 
 // ---- koin, toko border, kode redeem ----
 const needOwnerAcc = b => { const uid = needAdmin(b); if (!isOwner(db.users[uid])) throw bad("Hanya owner", 403); return uid; };
-app.get("/api/shop", send(() => ({ shop: PREMIUM, events: eventsNow() })));
-const walletOf = u => ({ coins: u.coins || 0, owned: u.owned || [], shop: PREMIUM, events: eventsNow() });
+app.get("/api/shop", send(() => ({ cards: priced(CARDFX), shop: priced(PREMIUM), events: eventsNow() })));
+// harga bisa diubah owner lewat panel admin (disimpan di db.prices)
+const priced = map => Object.fromEntries(Object.entries(map).map(([id, it]) => [id, { ...it, price: db.prices?.[id] ?? it.price }]));
+const walletOf = u => ({ coins: u.coins || 0, owned: u.owned || [], cards: priced(CARDFX), shop: priced(PREMIUM), events: eventsNow() });
 app.post("/api/wallet", send(req => {
   const uid = String(req.body?.uid || ""); needGoogle(uid, "memakai koin"); owner(uid, req.body);
   return walletOf(db.users[uid]);
 }));
 app.post("/api/shop/buy", send(req => {
-  const b = req.body || {}, uid = String(b.uid || ""), id = Math.trunc(Number(b.id)), it = PREMIUM[id];
+  const b = req.body || {}, uid = String(b.uid || ""), id = Math.trunc(Number(b.id)), base = PREMIUM[id] || CARDFX[id], it = base && { ...base, price: db.prices?.[id] ?? base.price };
   needGoogle(uid, "membeli border"); owner(uid, b);
   if (!it) throw bad("Border tidak ada", 404);
   throttle(`buy:${uid}`, 800);
@@ -1895,6 +1875,28 @@ app.post("/api/redeem", send(req => {
   if (codeLeft(c) <= 0) throw bad("Kode sudah habis dipakai");
   c.used.push(uid); const u = db.users[uid]; u.coins = (u.coins || 0) + c.coins; saveDb();
   return { gained: c.coins, ...walletOf(u), left: codeLeft(c) };
+}));
+app.post("/api/admin/price", send(req => {
+  const uid = needOwnerAcc(req.body), b = req.body, all = { ...PREMIUM, ...CARDFX };
+  if (b.act === "set") {
+    const id = Math.trunc(Number(b.id)), price = Number(b.price);
+    if (!all[id]) throw bad("Item tidak ada", 404);
+    if (String(b.price).trim() === "" || !Number.isInteger(price) || price < 0 || price > 1000000) throw bad("Harga harus 0 sampai 1.000.000");
+    db.prices = { ...db.prices, [id]: price }; saveDb(); logAdmin(uid, "Ubah harga", `${all[id].name}: ${price} koin`);
+  }
+  return Object.entries(all).map(([id, it]) => ({ id: +id, name: it.name, type: CARDFX[id] ? "Kartu nama" : "Border", event: !!it.event, price: db.prices?.[id] ?? it.price }));
+}));
+const updateInfo = () => db.update || { version: "", link: "", note: "", force: false };
+app.get("/api/update", send(() => updateInfo()));
+app.post("/api/admin/update", send(req => {
+  const b = req.body || {}, uid = needOwnerAcc(b);
+  if (b.act === "set") {
+    const version = String(b.version || "").trim().slice(0, 20), link = String(b.link || "").trim().slice(0, 500), note = String(b.note || "").trim().slice(0, 300);
+    if (version && !/^https:\/\/\S+$/i.test(link)) throw bad("Link harus diawali https://");
+    db.update = { version, link, note, force: !!b.force }; saveDb();
+    logAdmin(uid, "Update aplikasi", version ? `versi ${version}` : "dimatikan");
+  }
+  return updateInfo();
 }));
 app.post("/api/admin/code", send(req => {
   const uid = needOwnerAcc(req.body), b = req.body; db.codes = db.codes || {};
@@ -1940,9 +1942,22 @@ app.post("/api/xp/read", send(req => {
   if (u.readKeys.includes(h)) return { gained: 0 };
   u.readKeys.push(h); if (u.readKeys.length > 4000) u.readKeys.splice(0, u.readKeys.length - 4000);
   u.reads = (u.reads || 0) + 1;
+  u.reads20 = (u.reads20 || 0) + 1; // aturan baru +20; bacaan lama tetap bernilai 40
   statCache.at = 0; saveDb();
   const st = stats().get(uid);
-  return { gained: 40, xp: st.xp, level: levelOf(st.xp) };
+  return { gained: 20, xp: st.xp, level: levelOf(st.xp) };
+}));
+// +20 XP tiap 5 menit menonton. Aplikasi lapor tiap 1 menit; server yang menghitung (maks 1 menit per 55 detik)
+app.post("/api/xp/watch", send(req => {
+  const b = req.body || {}, uid = String(b.uid || "");
+  needGoogle(uid, "mendapat XP"); owner(uid, b);
+  const u = db.users[uid], now = Date.now();
+  if (now - (u.watchAt || 0) < 55e3) return { gained: 0 };
+  u.watchAt = now; u.watchMin = (u.watchMin || 0) + 1;
+  let gained = 0;
+  if (u.watchMin >= 5) { u.watchMin = 0; u.watchXp = (u.watchXp || 0) + 20; gained = 20; statCache.at = 0; }
+  saveDb();
+  return { gained };
 }));
 // nilai XP berubah: mulai ulang titik awal peringkat harian/mingguan/bulanan, supaya tidak ada kenaikan palsu
 if (db.xpVer !== 2) { delete db.snap; db.xpVer = 2; saveDb(); }
@@ -1984,6 +1999,30 @@ app.get("/api/leaderboard", send(req => {
 
 // ---- panel admin (hanya hanya owner) ----
 const needAdmin = b => { const uid = String(b?.uid || ""); needGoogle(uid, "membuka panel admin"); owner(uid, b); if (!db.users[uid].admin) throw bad("Bukan admin", 403); return uid; };
+// --- monitor server: CPU, RAM, disk, ukuran database ---
+const cpuSnap = () => os.cpus().reduce((a, c) => { const t = Object.values(c.times).reduce((x, y) => x + y, 0); return { idle: a.idle + c.times.idle, total: a.total + t }; }, { idle: 0, total: 0 });
+function dirSize(dir) {
+  let n = 0;
+  try { for (const f of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, f.name); n += f.isDirectory() ? dirSize(p) : fs.statSync(p).size; } } catch {}
+  return n;
+}
+app.post("/api/admin/system", send(async req => {
+  const b = req.body || {};
+  needAdmin(b);
+  const a = cpuSnap(); await new Promise(r => setTimeout(r, 300)); const z = cpuSnap();
+  const total = os.totalmem();
+  let disk = null;
+  try { const d = fs.statfsSync(process.env.VERCEL ? "/tmp" : root); disk = { total: d.blocks * d.bsize, used: (d.blocks - d.bfree) * d.bsize }; } catch {}
+  let store = 0; try { store = fs.statSync(STORE_FILE).size; } catch {}
+  return {
+    vercel: !!process.env.VERCEL,
+    // di Android/Termux daftar CPU bisa kosong: kirim null, jangan 0%
+    cpu: { percent: z.total > a.total ? Math.round(100 * (1 - (z.idle - a.idle) / (z.total - a.total))) : null, cores: os.cpus().length || os.availableParallelism?.() || 0 },
+    ram: { total, used: total - os.freemem(), app: process.memoryUsage().rss },
+    disk, db: { store, total: dirSize(DATA_DIR) }, uptime: Math.round(process.uptime())
+  };
+}));
+
 app.post("/api/admin/stats", send(req => {
   needAdmin(req.body); loadCats();
   const us = Object.values(db.users), g = us.filter(u => u.google), now = Date.now();
@@ -2057,7 +2096,6 @@ app.post("/api/admin/log", send(req => {
 // ---- status sumber scrape: dicek saat admin menekan tombol (hemat kuota proxy) ----
 const PROBES = {
   "Animelovers (anime)": () => al.trending(),
-  "Otakudesu": async () => (await od.catalogueRaw(true)).ongoing,
   "Piupiu": () => pp.home(),
   "Tokusatsuindo": () => tk.catalog(),
   "Zonatoku": () => zt.catalog(zt.SECTIONS[0]),
@@ -2303,4 +2341,12 @@ app.post("/api/bot", send(req => {
 
 app.get("*", (_, res) => res.sendFile(path.join(root, "public", "index.html")));
 
-app.listen(PORT, () => console.log(`renanime berjalan di http://localhost:${PORT} · proxy aktif: ${proxyCount}`));
+// cek episode anime baru tiap 10 menit lalu kirim notifikasi
+const push = setupPush(app, { getDb: () => db, saveDb, fetchLatest: async () => nanimeItems(await nanime("/anime/latest", { page: 1, limit: 24 })).map(x => {
+  const a = normNanimeSeries(x);
+  return { id: a.id, slug: a.slug, title: a.title, poster: a.poster, ep: String(first(x.latest_episode, x.last_episode, x.episode, x.total_episodes, x.updated_at, "")) };
+}).filter(a => a.id && a.title) });
+setTimeout(push.check, 30e3); setInterval(push.check, 10 * 60e3);
+const server = app.listen(PORT, () => console.log(`renanime berjalan di http://localhost:${PORT} · proxy aktif: ${proxyCount}`));
+// putus koneksi yang sengaja dikirim pelan-pelan (slowloris)
+server.headersTimeout = 15e3; server.requestTimeout = 120e3;
