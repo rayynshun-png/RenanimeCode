@@ -2129,7 +2129,7 @@ async function checkSources() {
 app.post("/api/admin/sources", send(async req => {
   needAdmin(req.body);
   if (req.body.run) await (checking ||= checkSources().finally(() => { checking = null; }));
-  return { proxy: proxyCount, items: Object.entries(db.health || {}).map(([name, r]) => ({ name, ...r })).sort((a, b) => a.ok - b.ok || a.name.localeCompare(b.name)) };
+  return { proxy: proxyCount, items: Object.entries(db.health || {}).filter(([name]) => !/shinigami|voratoon|otakudesu/i.test(name)).map(([name, r]) => ({ name, ...r })).sort((a, b) => a.ok - b.ok || a.name.localeCompare(b.name)) };
 }));
 
 app.post("/api/admin/xp", send(req => {
