@@ -3640,34 +3640,3 @@ async function checkUpdate() {
 checkUpdate();
 setInterval(checkUpdate, 5 * 60e3);
 
-// ---------- notifikasi anime baru ----------
-{
-  const can = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
-  const current = async () => (await navigator.serviceWorker.ready).pushManager.getSubscription();
-  async function toggle() {
-    const old = await current();
-    if (old) { await apiPost("/api/push/sub", { endpoint: old.endpoint, on: false }); await old.unsubscribe(); return false; }
-    if (await Notification.requestPermission() !== "granted") throw new Error("Izin notifikasi ditolak, aktifkan dari setelan browser");
-    const key = (await (await fetch("/api/push/key")).json()).data;
-    const bytes = Uint8Array.from(atob(key.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
-    const sub = await (await navigator.serviceWorker.ready).pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes });
-    await apiPost("/api/push/sub", { endpoint: sub.endpoint, on: true });
-    return true;
-  }
-  const main = document.getElementById("view");
-  const paint = async () => {
-    const hero = main.querySelector(".ps-hero");
-    if (!can || !hero || main.querySelector("#pushBtn")) return;
-    const b = document.createElement("button");
-    b.type = "button"; b.id = "pushBtn"; b.className = "btn ghost"; b.style.cssText = "width:100%;justify-content:center;margin:12px 0";
-    const label = on => { b.textContent = on ? "🔔 Notifikasi anime: AKTIF" : "🔕 Aktifkan notifikasi anime"; };
-    label(false); hero.after(b); label(!!await current());
-    b.onclick = async () => {
-      b.disabled = true;
-      try { const on = await toggle(); label(on); toast(on ? "Notifikasi anime aktif" : "Notifikasi dimatikan"); } catch (e) { toast(e.message); }
-      b.disabled = false;
-    };
-  };
-  new MutationObserver(paint).observe(main, { childList: true, subtree: true });
-  paint();
-}

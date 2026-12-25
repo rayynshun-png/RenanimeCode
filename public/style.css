@@ -2503,3 +2503,7 @@ html.ringan .nc-bits i{display:none}
 #upBox{position:fixed;inset:0;z-index:999;display:grid;place-items:center;padding:24px;background:#000c}
 #upBox>div{width:min(340px,100%);display:flex;flex-direction:column;gap:12px;padding:24px;border-radius:20px;background:#15161b;border:1px solid #ff4d6d66;text-align:center;color:#fff}
 #upBox h3,#upBox p{margin:0;white-space:pre-line}#upBox .btn{justify-content:center}
+
+/* menu admin: grid rapi tanpa pita hitam */
+.ad .ad-tabs{position:static;display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:6px;margin-bottom:14px;overflow:visible;background:#15161b;border:1px solid #ffffff17;border-radius:18px}
+.ad .ad-tabs button{min-width:0;min-height:42px;padding:0 4px;border:0;border-radius:12px;font-size:12.5px}
